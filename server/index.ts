@@ -1,13 +1,15 @@
 export interface Env {
   DB: D1Database
   BACKUPS: KVNamespace
-  ACCESS_KEY: string
+  /** 계정 이전의 비밀 키. 이 키로 가입하면 그때까지의 기록을 이어받는다. */
+  ACCESS_KEY?: string
   /** 카카오 개발자 REST 키. 없으면 이동 시간을 계산하지 않는다. */
   KAKAO_REST_KEY?: string
   AI: { run(model: string, input: object): Promise<unknown> }
 }
 
 interface Row {
+  user_id?: string
   id: string
   kind: string
   data: unknown
@@ -27,6 +29,17 @@ const MAX_ROWS = 100
 const MAX_BODY = 1_000_000
 const CLOCK_SKEW = 60_000
 const MIN_KEY_LENGTH = 32
+const SESSION_DAYS = 180
+const MIN_PASSWORD = 8
+const MAX_PASSWORD = 200
+const MAX_EMAIL = 254
+// Workers의 PBKDF2가 허용하는 최대 반복 횟수다.
+const PBKDF2_ROUNDS = 100_000
+const LOGIN_FAILS_PER_EMAIL = 10
+const LOGIN_FAILS_PER_IP = 50
+const SIGNUPS_PER_IP = 10
+const CHATS_PER_DAY = 500
+const PLACES_PER_DAY = 500
 const TALK_DAYS = 7
 const BACKUP_DAYS = 30
 const BACKUP_PAGE = 1000
@@ -38,13 +51,14 @@ const PLACE_RESULTS = 5
 
 // 한 문장으로 처리해 중간에 실패해도 일부만 저장되지 않는다.
 // 더 최근에 수정된 값만 받아들이고, seq는 저장할 때마다 늘어난다.
+// user_id는 기기가 보낸 값이 아니라 서버가 채운 값이다.
 const UPSERT = `
-INSERT INTO records (id, kind, data, created_at, updated_at, deleted_at, seq)
-SELECT value ->> 'id', value ->> 'kind', value ->> 'data', value ->> 'created_at',
+INSERT INTO records (user_id, id, kind, data, created_at, updated_at, deleted_at, seq)
+SELECT value ->> 'user_id', value ->> 'id', value ->> 'kind', value ->> 'data', value ->> 'created_at',
   value ->> 'updated_at', value ->> 'deleted_at',
   (SELECT coalesce(max(seq), 0) FROM records) + key + 1
 FROM json_each(?1) WHERE true
-ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, data = excluded.data,
+ON CONFLICT (user_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.data,
   updated_at = excluded.updated_at, deleted_at = excluded.deleted_at, seq = excluded.seq
 WHERE excluded.updated_at > records.updated_at`
 
@@ -67,6 +81,7 @@ export default {
     const now = new Date(controller.scheduledTime)
     await expireTalk(env, now)
     await backup(env, now)
+    await env.DB.prepare('DELETE FROM limits WHERE slot < ?1').bind(day(new Date(now.getTime() - 86_400_000))).run()
   },
 } satisfies ExportedHandler<Env>
 
@@ -80,54 +95,242 @@ class HttpError extends Error {
 }
 
 async function route(request: Request, url: URL, env: Env): Promise<Response> {
-  await authorize(request, env)
+  switch (`${request.method} ${url.pathname}`) {
+    case 'POST /api/auth/signup':
+      return Response.json(await signup(request, env))
+    case 'POST /api/auth/login':
+      return Response.json(await login(request, env))
+  }
+  const user = await authorize(request, env)
   switch (`${request.method} ${url.pathname}`) {
     case 'GET /api/server':
-      return Response.json({ id: await env.DB.prepare('SELECT id FROM server_info').first('id') })
-    case 'GET /api/records':
-      return Response.json(await pull(url, env))
-    case 'POST /api/records':
-      await env.DB.prepare(UPSERT).bind(JSON.stringify(await readRows(request))).run()
+      return Response.json(await env.DB.prepare('SELECT id, email FROM users WHERE id = ?1').bind(user).first())
+    case 'POST /api/auth/logout':
+      await env.DB.prepare('DELETE FROM sessions WHERE token = ?1').bind(await hash(bearer(request))).run()
       return new Response(null, { status: 204 })
+    case 'POST /api/auth/password':
+      await changePassword(request, user, env)
+      return new Response(null, { status: 204 })
+    case 'POST /api/auth/delete':
+      await deleteAccount(request, user, env)
+      return new Response(null, { status: 204 })
+    case 'GET /api/records':
+      return Response.json(await pull(url, user, env))
+    case 'POST /api/records': {
+      const rows = (await readRows(request)).map((row) => ({ ...row, user_id: user }))
+      await env.DB.prepare(UPSERT).bind(JSON.stringify(rows)).run()
+      return new Response(null, { status: 204 })
+    }
     case 'POST /api/chat':
+      await spend(env, `chat:${user}`, day(new Date()), CHATS_PER_DAY)
       return Response.json({ text: await chat(await readMessages(request), url.searchParams.has('precise'), env) })
     case 'POST /api/places':
+      await spend(env, `place:${user}`, day(new Date()), PLACES_PER_DAY)
       return Response.json(await places(await readJson(request), env))
     case 'POST /api/travel':
+      await spend(env, `place:${user}`, day(new Date()), PLACES_PER_DAY)
       return Response.json(await travel(await readJson(request), env))
     case 'GET /api/backups': {
-      const { keys } = await env.BACKUPS.list()
-      return Response.json(keys.map(({ name }) => name))
+      const { keys } = await env.BACKUPS.list({ prefix: `${user}/` })
+      return Response.json(keys.map(({ name }) => name.slice(user.length + 1)))
     }
   }
   const date = url.pathname.match(/^\/api\/backups\/(\d{4}-\d{2}-\d{2})$/)?.[1]
-  const saved = date && request.method === 'GET' && (await env.BACKUPS.get(date))
+  const saved = date && request.method === 'GET' && (await env.BACKUPS.get(`${user}/${date}`))
   if (!saved) throw new HttpError(404, '없는 주소입니다.')
   return new Response(saved, { headers: { 'Content-Type': 'application/json' } })
 }
 
-async function authorize(request: Request, env: Env) {
-  if ((env.ACCESS_KEY ?? '').length < MIN_KEY_LENGTH) {
-    throw new HttpError(500, '서버에 비밀 키가 설정되지 않았습니다.')
+function bearer(request: Request) {
+  return request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? ''
+}
+
+/** 세션 토큰의 계정. 쓰지 않은 지 SESSION_DAYS가 지나면 다시 로그인해야 한다. */
+async function authorize(request: Request, env: Env): Promise<string> {
+  const token = await hash(bearer(request))
+  const session = await env.DB.prepare('SELECT user_id, used_at FROM sessions WHERE token = ?1')
+    .bind(token)
+    .first<{ user_id: string; used_at: string }>()
+  const idle = session ? Date.now() - Date.parse(session.used_at) : Infinity
+  if (!session || idle > SESSION_DAYS * 86_400_000) throw new HttpError(401, '다시 로그인해 주세요.')
+  // 요청마다 쓰지 않도록 하루에 한 번만 고친다.
+  if (idle > 86_400_000) {
+    await env.DB.prepare('UPDATE sessions SET used_at = ?1 WHERE token = ?2').bind(new Date().toISOString(), token).run()
   }
-  const given = request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? ''
-  const [left, right] = await Promise.all([digest(given), digest(env.ACCESS_KEY)])
-  if (left.reduce((difference, byte, index) => difference | (byte ^ right[index]), 0)) {
-    throw new HttpError(401, '비밀 키가 맞지 않습니다.')
+  return session.user_id
+}
+
+interface Credentials {
+  email: string
+  password: string
+  /** 계정 이전의 비밀 키. 맞으면 그 기록을 이어받는다. */
+  claim: string
+}
+
+async function readCredentials(request: Request): Promise<Credentials> {
+  const { email, password, claim } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  const address = typeof email === 'string' ? email.trim().toLowerCase() : ''
+  if (address.length > MAX_EMAIL || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+    throw new HttpError(400, '이메일 형식이 잘못됐습니다.')
   }
+  return { email: address, password: readPassword(password), claim: typeof claim === 'string' ? claim : '' }
+}
+
+function readPassword(value: unknown) {
+  if (typeof value !== 'string' || value.length < MIN_PASSWORD || value.length > MAX_PASSWORD) {
+    throw new HttpError(400, `비밀번호는 ${MIN_PASSWORD}자 이상이어야 합니다.`)
+  }
+  return value
+}
+
+async function signup(request: Request, env: Env) {
+  const { email, password, claim } = await readCredentials(request)
+  await spend(env, `signup:${clientIp(request)}`, day(new Date()), SIGNUPS_PER_IP)
+  if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?1').bind(email).first()) {
+    throw new HttpError(409, '이미 가입한 이메일입니다.')
+  }
+  const stored = await hashPassword(password)
+  const claimed =
+    (await sameSecret(claim, env.ACCESS_KEY)) &&
+    (await env.DB.prepare(
+      'UPDATE users SET email = ?1, password = ?2 WHERE id = (SELECT id FROM users WHERE email IS NULL LIMIT 1) RETURNING id',
+    )
+      .bind(email, stored)
+      .first<string>('id'))
+  const user = claimed || crypto.randomUUID()
+  if (!claimed) {
+    await env.DB.prepare('INSERT INTO users (id, email, password) VALUES (?1, ?2, ?3)').bind(user, email, stored).run()
+  }
+  return { token: await startSession(env, user), id: user, email }
+}
+
+async function login(request: Request, env: Env) {
+  const { email, password } = await readCredentials(request)
+  const hour = new Date().toISOString().slice(0, 13)
+  const counters = [`login:${email}`, `login-ip:${clientIp(request)}`]
+  await checkLimit(env, counters[0], hour, LOGIN_FAILS_PER_EMAIL)
+  await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
+  const found = await env.DB.prepare('SELECT id, password FROM users WHERE email = ?1')
+    .bind(email)
+    .first<{ id: string; password: string }>()
+  // 없는 이메일도 같은 시간이 걸리게 한다.
+  const valid = await verifyPassword(password, found?.password ?? (await hashPassword(password)))
+  if (!found || !valid) {
+    for (const name of counters) await spend(env, name, hour, Infinity)
+    throw new HttpError(401, '이메일이나 비밀번호가 맞지 않습니다.')
+  }
+  return { token: await startSession(env, found.id), id: found.id, email }
+}
+
+async function confirmPassword(password: unknown, user: string, env: Env) {
+  const stored = await env.DB.prepare('SELECT password FROM users WHERE id = ?1').bind(user).first<string>('password')
+  if (typeof password !== 'string' || !stored || !(await verifyPassword(password, stored))) {
+    throw new HttpError(403, '비밀번호가 맞지 않습니다.')
+  }
+}
+
+/** 이 기기의 로그인만 남기고 다른 기기는 다시 로그인하게 한다. */
+async function changePassword(request: Request, user: string, env: Env) {
+  const { password, next } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  await confirmPassword(password, user, env)
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password = ?1 WHERE id = ?2').bind(await hashPassword(readPassword(next)), user),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1 AND token <> ?2').bind(user, await hash(bearer(request))),
+  ])
+}
+
+/** 기록, 이력, 백업까지 모두 지운다. */
+async function deleteAccount(request: Request, user: string, env: Env) {
+  const { password } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  await confirmPassword(password, user, env)
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM records WHERE user_id = ?1').bind(user),
+    env.DB.prepare('DELETE FROM record_history WHERE user_id = ?1').bind(user),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(user),
+    env.DB.prepare('DELETE FROM users WHERE id = ?1').bind(user),
+  ])
+  const { keys } = await env.BACKUPS.list({ prefix: `${user}/` })
+  await Promise.all(keys.map(({ name }) => env.BACKUPS.delete(name)))
+}
+
+async function startSession(env: Env, user: string) {
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)))
+  await env.DB.prepare('INSERT INTO sessions (token, user_id, used_at) VALUES (?1, ?2, ?3)')
+    .bind(await hash(token), user, new Date().toISOString())
+    .run()
+  return token
+}
+
+function clientIp(request: Request) {
+  return request.headers.get('CF-Connecting-IP') ?? ''
+}
+
+function day(date: Date) {
+  return date.toISOString().slice(0, 10)
+}
+
+async function checkLimit(env: Env, name: string, slot: string, limit: number) {
+  const used = await env.DB.prepare('SELECT count FROM limits WHERE name = ?1 AND slot = ?2')
+    .bind(name, slot)
+    .first<number>('count')
+  if ((used ?? 0) >= limit) throw new HttpError(429, '시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.')
+}
+
+/** 한 번 쓴 것으로 세고, 한도를 넘으면 막는다. */
+async function spend(env: Env, name: string, slot: string, limit: number) {
+  const used = await env.DB.prepare(
+    'INSERT INTO limits (name, slot, count) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET count = count + 1 RETURNING count',
+  )
+    .bind(name, slot)
+    .first<number>('count')
+  if ((used ?? 0) > limit) throw new HttpError(429, '오늘 쓸 수 있는 양을 넘었습니다. 내일 다시 해 주세요.')
+}
+
+async function hashPassword(password: string, salt = crypto.getRandomValues(new Uint8Array(16)), rounds = PBKDF2_ROUNDS) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: rounds }, key, 256)
+  return `pbkdf2-sha256$${rounds}$${base64url(salt)}$${base64url(new Uint8Array(bits))}`
+}
+
+async function verifyPassword(password: string, stored: string) {
+  const [, rounds, salt] = stored.split('$')
+  const computed = await hashPassword(password, fromBase64url(salt), Number(rounds))
+  return sameBytes(new TextEncoder().encode(computed), new TextEncoder().encode(stored))
+}
+
+async function sameSecret(given: string, secret = '') {
+  if (secret.length < MIN_KEY_LENGTH || !given) return false
+  const [left, right] = await Promise.all([digest(given), digest(secret)])
+  return sameBytes(left, right)
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array) {
+  return left.length === right.length && !left.reduce((difference, byte, index) => difference | (byte ^ right[index]), 0)
+}
+
+async function hash(text: string) {
+  return [...(await digest(text))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 async function digest(text: string) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
 }
 
-async function pull(url: URL, env: Env) {
+function base64url(bytes: Uint8Array) {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function fromBase64url(text: string) {
+  return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0))
+}
+
+async function pull(url: URL, user: string, env: Env) {
   const after = Number(url.searchParams.get('after') ?? 0)
   if (!Number.isSafeInteger(after) || after < 0) throw new HttpError(400, 'after 값이 잘못됐습니다.')
   const { results } = await env.DB.prepare(
-    'SELECT id, kind, data, created_at, updated_at, deleted_at, seq FROM records WHERE seq > ?1 ORDER BY seq LIMIT ?2',
+    'SELECT id, kind, data, created_at, updated_at, deleted_at, seq FROM records WHERE user_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3',
   )
-    .bind(after, MAX_ROWS)
+    .bind(user, after, MAX_ROWS)
     .all<Row & { data: string; seq: number }>()
   return results.map((row) => ({ ...row, data: JSON.parse(row.data) as unknown }))
 }
@@ -322,24 +525,45 @@ function timestamp(value: unknown) {
 async function expireTalk(env: Env, now: Date) {
   const oldest = new Date(now.getTime() - TALK_DAYS * 86_400_000).toISOString()
   const { results } = await env.DB.prepare(
-    "SELECT id, kind, created_at FROM records WHERE kind = 'talk' AND deleted_at IS NULL AND created_at < ?1",
+    "SELECT user_id, id, kind, created_at FROM records WHERE kind = 'talk' AND deleted_at IS NULL AND created_at < ?1",
   )
     .bind(oldest)
-    .all<Pick<Row, 'id' | 'kind' | 'created_at'>>()
+    .all<Pick<Row, 'user_id' | 'id' | 'kind' | 'created_at'>>()
   if (!results.length) return
   const at = now.toISOString()
   const rows = results.map((row) => ({ ...row, data: { purged: true }, updated_at: at, deleted_at: at }))
   await env.DB.prepare(UPSERT).bind(JSON.stringify(rows)).run()
 }
 
-/** 앱의 "백업 가져오기"로 바로 읽을 수 있는 형식으로 저장한다. */
+/**
+ * 최근에 앱을 쓴 계정마다 앱의 "백업 가져오기"로 바로 읽을 수 있는 형식으로 저장한다.
+ * 세션의 사용 시각은 하루에 한 번 고치므로 이틀을 본다. 계정을 차례로 이어 읽어 계정 수만큼 쿼리하지 않는다.
+ */
 async function backup(env: Env, now: Date) {
-  const records: unknown[] = []
-  for (let after = 0; ; ) {
-    const { results } = await env.DB.prepare('SELECT * FROM records WHERE seq > ?1 ORDER BY seq LIMIT ?2')
-      .bind(after, BACKUP_PAGE)
-      .all<Row & { data: string; seq: number }>()
+  const since = new Date(now.getTime() - 2 * 86_400_000).toISOString()
+  const exportedAt = now.toISOString()
+  let user = ''
+  let records: unknown[] = []
+  const save = async () => {
+    if (!user) return
+    await env.BACKUPS.put(`${user}/${day(now)}`, JSON.stringify({ version: 1, exportedAt, records }), {
+      expirationTtl: BACKUP_DAYS * 86_400,
+    })
+  }
+  for (let after = { user: '', seq: 0 }; ; ) {
+    const { results } = await env.DB.prepare(
+      `SELECT * FROM records
+      WHERE user_id IN (SELECT user_id FROM sessions WHERE used_at >= ?1) AND (user_id, seq) > (?2, ?3)
+      ORDER BY user_id, seq LIMIT ?4`,
+    )
+      .bind(since, after.user, after.seq, BACKUP_PAGE)
+      .all<Row & { user_id: string; data: string; seq: number }>()
     for (const row of results) {
+      if (row.user_id !== user) {
+        await save()
+        user = row.user_id
+        records = []
+      }
       records.push({
         id: row.id,
         kind: row.kind,
@@ -348,16 +572,11 @@ async function backup(env: Env, now: Date) {
         updatedAt: row.updated_at,
         deletedAt: row.deleted_at,
       })
-      after = row.seq
+      after = { user: row.user_id, seq: row.seq }
     }
     if (results.length < BACKUP_PAGE) break
   }
-  const exportedAt = now.toISOString()
-  await env.BACKUPS.put(
-    exportedAt.slice(0, 10),
-    JSON.stringify({ version: 1, exportedAt, records }),
-    { expirationTtl: BACKUP_DAYS * 86_400 },
-  )
+  await save()
 }
 
 function withCors(request: Request, response: Response) {

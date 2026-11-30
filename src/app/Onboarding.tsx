@@ -12,6 +12,7 @@ import { serverConfigured } from '../features/records/serverRecords'
 import { SETTINGS_ID } from '../features/records/types'
 import type { Records } from '../features/records/useRecords'
 import type { Sync } from '../features/records/useSync'
+import { AccountForm } from './AccountForm'
 
 interface OnboardingProps {
   records: Records
@@ -84,12 +85,6 @@ export function Onboarding({ records, sync, onLocation, onClose }: OnboardingPro
     }
   }
 
-  function connect(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const key = String(new FormData(event.currentTarget).get('key')).trim()
-    void run(() => sync.connect(key))
-  }
-
   function saveNames(event: React.FormEvent) {
     event.preventDefault()
     const assistantName = shown.assistantName.trim()
@@ -142,43 +137,26 @@ export function Onboarding({ records, sync, onLocation, onClose }: OnboardingPro
           ))}
         </ol>
 
-        {step === 'server' && (
-          <form onSubmit={connect}>
-            <h2>쓰던 기록이 있나요?</h2>
-            <p>
-              다른 기기에서 쓰던 서버 비밀 키를 넣으면 기록을 이어서 쓸 수 있어요. 출발 알림과{' '}
-              {settings.assistantName}와의 대화도 서버가 있어야 돼요.
-            </p>
-            {sync.connected ? (
-              <p className="status">이미 서버에 연결돼 있어요.</p>
-            ) : (
-              <input
-                name="key"
-                type="password"
-                autoCapitalize="off"
-                autoComplete="current-password"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="서버 비밀 키"
-                aria-label="서버 비밀 키"
-                required
-              />
-            )}
-            {message && <p role="alert">{message}</p>}
-            <div className="actions">
-              {sync.connected ? (
+        {step === 'server' &&
+          (sync.connected ? (
+            <section>
+              <h2>로그인돼 있어요</h2>
+              <p className="status">{sync.email}의 기록을 이어서 써요.</p>
+              <div className="actions">
                 <button className="primary" type="button" onClick={next}>
                   다음
                 </button>
-              ) : (
-                <button className="primary" disabled={busy}>
-                  연결하기
-                </button>
-              )}
-              {!sync.connected && skip}
-            </div>
-          </form>
-        )}
+              </div>
+            </section>
+          ) : (
+            <AccountForm sync={sync} extra={skip} onSignedIn={next}>
+              <h2>로그인할까요?</h2>
+              <p>
+                로그인하면 기록을 서버에 보관하고 다른 기기에서도 이어 써요. 출발 알림과 {settings.assistantName}와의
+                대화도 로그인해야 돼요. 처음이면 가입부터 해요.
+              </p>
+            </AccountForm>
+          ))}
 
         {step === 'names' && (
           <form onSubmit={saveNames}>
@@ -256,7 +234,7 @@ export function Onboarding({ records, sync, onLocation, onClose }: OnboardingPro
             <h2>준비됐어요!</h2>
             <ul className="summary">
               {serverConfigured && (
-                <li className={sync.connected ? 'on' : undefined}>서버 {sync.connected ? '연결됨' : '연결 안 함'}</li>
+                <li className={sync.connected ? 'on' : undefined}>계정 {sync.connected ? '로그인됨' : '로그인 안 함'}</li>
               )}
               {isNative && <li className={alerts?.granted ? 'on' : undefined}>알림 {alerts?.granted ? '켜짐' : '꺼짐'}</li>}
               <li className={located ? 'on' : undefined}>위치 {located ? '허용됨' : '허용 안 함'}</li>

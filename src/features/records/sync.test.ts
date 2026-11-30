@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { importBackup } from './backup'
 import { database } from './db'
 import { emptyTrash, loadRecords, resetOldDiaries, saveRecord, setDeleted } from './recordStore'
-import { linkServer, syncRecords, type RemoteRecords, type RemoteRow } from './sync'
+import { countUnsent, forgetAccount, linkAccount, syncRecords, type RemoteRecords, type RemoteRow } from './sync'
 import type { AssistantRecord } from './types'
 
 /** server/index.ts와 같은 규칙으로 동작하는 서버. */
@@ -32,7 +32,7 @@ async function wipeDevice() {
   const db = await database
   await db.clear('records')
   await db.clear('meta')
-  await linkServer('me')
+  await linkAccount('me')
 }
 
 async function only() {
@@ -131,14 +131,43 @@ test('연결한 적 없는 서버에는 올리지 않는다', async () => {
   expect(rows.size).toBe(0)
 })
 
-test('서버를 새로 만들어 연결하면 기기의 기록을 모두 다시 올린다', async () => {
-  const first = fakeServer()
+test('계정 없이 쓰던 기록은 처음 로그인한 계정으로 올린다', async () => {
+  await (await database).clear('meta')
   await saveRecord('todo', { title: '빨래', doneAt: null }, 'a')
+  const { remote, rows } = fakeServer()
+  await linkAccount('new')
+  await syncRecords(remote, 'new')
+  expect(rows.get('a')?.data).toMatchObject({ title: '빨래' })
+})
+
+test('다른 계정으로 로그인하면 앞 계정의 기록을 올리지 않고 지운다', async () => {
+  const first = fakeServer()
+  await saveRecord('todo', { title: '남의 빨래', doneAt: null }, 'a')
   await syncRecords(first.remote, 'me')
   const second = fakeServer()
-  await linkServer('new')
-  await syncRecords(second.remote, 'new')
-  expect(second.rows.get('a')?.data).toMatchObject({ title: '빨래' })
+  await linkAccount('other')
+  await syncRecords(second.remote, 'other')
+  expect(second.rows.size).toBe(0)
+  expect(await loadRecords()).toHaveLength(0)
+})
+
+test('같은 계정으로 다시 로그인하면 기록을 그대로 둔다', async () => {
+  await saveRecord('todo', { title: '빨래', doneAt: null }, 'a')
+  await linkAccount('me')
+  expect(await only()).toMatchObject({ dirty: 1, data: { title: '빨래' } })
+})
+
+test('로그아웃하면 기록과 로그인 정보를 지우고, 보내지 못한 기록 수를 알 수 있다', async () => {
+  await saveRecord('todo', { title: '빨래', doneAt: null }, 'a')
+  expect(await countUnsent()).toBe(1)
+  const db = await database
+  await db.put('meta', 'token', 'accessKey')
+  await db.put('meta', 'device', 'deviceId')
+  await forgetAccount()
+  expect(await loadRecords()).toHaveLength(0)
+  expect(await db.get('meta', 'accessKey')).toBeUndefined()
+  expect(await db.get('meta', 'serverId')).toBeUndefined()
+  expect(await db.get('meta', 'deviceId')).toBe('device')
 })
 
 test('여러 쪽이어도 모두 내려받는다', async () => {

@@ -1,40 +1,61 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { database } from './db'
-import { fetchServerId, ServerError, serverRecords } from './serverRecords'
-import { linkServer, syncRecords } from './sync'
+import { fetchAccount, postAccount, postAuth, ServerError, serverRecords } from './serverRecords'
+import { forgetAccount, linkAccount, syncRecords } from './sync'
 
 const DEBOUNCE = 1500
 const INTERVAL = 60_000
 
 export function useSync(pending: number) {
+  // 로그인한 세션의 토큰. 서버 요청마다 쓴다.
   const [accessKey, setAccessKey] = useState('')
+  const [email, setEmail] = useState('')
   const [error, setError] = useState('')
   const [lastSyncedAt, setLastSyncedAt] = useState('')
   const running = useRef(false)
+  // 계정 이전에 쓰던 비밀 키. 가입할 때 보내 그때까지의 기록을 이어받는다.
+  const legacyKey = useRef('')
 
   useEffect(() => {
     void database
       .then(async (db) => {
         setLastSyncedAt(String((await db.get('meta', 'lastSyncedAt')) ?? ''))
-        setAccessKey(String((await db.get('meta', 'accessKey')) ?? ''))
+        const key = String((await db.get('meta', 'accessKey')) ?? '')
+        const saved = String((await db.get('meta', 'email')) ?? '')
+        if (!saved) {
+          legacyKey.current = key
+          return
+        }
+        setAccessKey(key)
+        setEmail(saved)
       })
       .catch(console.error)
+  }, [])
+
+  /** 세션이 끝났을 때. 기록은 남겨 같은 계정으로 다시 로그인하면 이어 쓴다. */
+  const expire = useCallback(async () => {
+    const db = await database
+    await db.delete('meta', 'accessKey')
+    await db.delete('meta', 'email')
+    setAccessKey('')
+    setEmail('')
   }, [])
 
   const sync = useCallback(async () => {
     if (!accessKey || running.current) return
     running.current = true
     try {
-      await syncRecords(serverRecords(accessKey), await fetchServerId(accessKey))
+      await syncRecords(serverRecords(accessKey), (await fetchAccount(accessKey)).id)
       setLastSyncedAt(new Date().toISOString())
       setError('')
     } catch (cause) {
-      if (!(cause instanceof ServerError)) console.error(cause)
+      if (cause instanceof ServerError && cause.status === 401) await expire()
+      else if (!(cause instanceof ServerError)) console.error(cause)
       setError(cause instanceof Error ? cause.message : '동기화하지 못했습니다.')
     } finally {
       running.current = false
     }
-  }, [accessKey])
+  }, [accessKey, expire])
 
   useEffect(() => {
     if (!pending) return
@@ -56,20 +77,51 @@ export function useSync(pending: number) {
     }
   }, [sync])
 
-  async function connect(key: string) {
-    await linkServer(await fetchServerId(key))
-    await (await database).put('meta', key, 'accessKey')
+  async function signIn(mode: 'login' | 'signup', address: string, password: string) {
+    const session = await postAuth(mode, address, password, legacyKey.current || undefined)
+    await linkAccount(session.id)
+    const db = await database
+    await db.put('meta', session.token, 'accessKey')
+    await db.put('meta', session.email, 'email')
+    legacyKey.current = ''
     setError('')
-    setAccessKey(key)
+    setEmail(session.email)
+    setAccessKey(session.token)
   }
 
-  async function disconnect() {
-    await (await database).delete('meta', 'accessKey')
+  /** 기기에서 이 계정의 기록을 지운다. 올리지 못한 기록이 있는지는 부르는 쪽에서 확인한다. */
+  async function signOut() {
+    await postAccount(accessKey, 'logout').catch(console.error)
+    await forgetAccount()
     setError('')
+    setEmail('')
     setAccessKey('')
   }
 
-  return { connected: accessKey !== '', accessKey, error, lastSyncedAt, sync, connect, disconnect }
+  async function changePassword(current: string, next: string) {
+    await postAccount(accessKey, 'password', { password: current, next })
+  }
+
+  async function deleteAccount(password: string) {
+    await postAccount(accessKey, 'delete', { password })
+    await forgetAccount()
+    setError('')
+    setEmail('')
+    setAccessKey('')
+  }
+
+  return {
+    connected: accessKey !== '',
+    accessKey,
+    email,
+    error,
+    lastSyncedAt,
+    sync,
+    signIn,
+    signOut,
+    changePassword,
+    deleteAccount,
+  }
 }
 
 export type Sync = ReturnType<typeof useSync>
