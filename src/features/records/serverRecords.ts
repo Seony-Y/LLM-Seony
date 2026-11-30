@@ -66,16 +66,26 @@ export interface Account {
 
 export interface Session extends Account {
   token: string
+  /** 가입하거나 복구했을 때 새로 받은 복구 코드. 이때 한 번만 보여준다. */
+  recovery?: string
 }
 
-/** claim은 계정 이전의 비밀 키. 맞으면 그때까지의 기록을 이어받는다. */
-export async function postAuth(
-  path: 'login' | 'signup',
-  email: string,
-  password: string,
-  claim?: string,
-): Promise<Session> {
-  return readJson<Session>(await call('', `auth/${path}`, { email, password, claim }))
+export interface Credentials {
+  email: string
+  password: string
+  /** 계정 이전의 비밀 키. 맞으면 그때까지의 기록을 이어받는다. */
+  claim?: string
+  /** 비밀번호를 잊었을 때 쓰는 복구 코드. */
+  code?: string
+}
+
+export async function postAuth(path: 'login' | 'signup' | 'recover', credentials: Credentials): Promise<Session> {
+  return readJson<Session>(await call('', `auth/${path}`, credentials))
+}
+
+export async function postRecovery(token: string, password: string): Promise<string> {
+  const { recovery } = await readJson<{ recovery: string }>(await call(token, 'auth/recovery', { password }))
+  return recovery
 }
 
 export async function fetchAccount(token: string): Promise<Account> {

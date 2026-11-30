@@ -12,7 +12,7 @@ import { serverConfigured } from '../features/records/serverRecords'
 import { SETTINGS_ID } from '../features/records/types'
 import type { Records } from '../features/records/useRecords'
 import type { Sync } from '../features/records/useSync'
-import { AccountForm } from './AccountForm'
+import { AccountForm, RecoveryCode } from './AccountForm'
 
 interface OnboardingProps {
   records: Records
@@ -142,14 +142,19 @@ export function Onboarding({ records, sync, onLocation, onClose }: OnboardingPro
             <section>
               <h2>로그인돼 있어요</h2>
               <p className="status">{sync.email}의 기록을 이어서 써요.</p>
-              <div className="actions">
-                <button className="primary" type="button" onClick={next}>
-                  다음
-                </button>
-              </div>
+              {sync.recoveryCode ? (
+                <RecoveryCode sync={sync} />
+              ) : (
+                <div className="actions">
+                  <button className="primary" type="button" onClick={next}>
+                    다음
+                  </button>
+                </div>
+              )}
             </section>
           ) : (
-            <AccountForm sync={sync} extra={skip} onSignedIn={next}>
+            // 복구 코드를 받았으면 적어둘 때까지 넘어가지 않는다.
+            <AccountForm sync={sync} extra={skip} onSignedIn={(session) => !session.recovery && next()}>
               <h2>로그인할까요?</h2>
               <p>
                 로그인하면 기록을 서버에 보관하고 다른 기기에서도 이어 써요. 출발 알림과 {settings.assistantName}와의

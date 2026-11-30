@@ -1426,6 +1426,24 @@
   background: var(--field);
 }
 
+.recovery {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--field);
+}
+
+.recovery strong {
+  display: block;
+  margin-top: 6px;
+  font-family: ui-monospace, monospace;
+  font-size: 1.15em;
+  letter-spacing: 0.06em;
+  user-select: all;
+}
+
 .file {
   position: relative;
 }

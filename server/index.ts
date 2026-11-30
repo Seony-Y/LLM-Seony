@@ -100,6 +100,8 @@ async function route(request: Request, url: URL, env: Env): Promise<Response> {
       return Response.json(await signup(request, env))
     case 'POST /api/auth/login':
       return Response.json(await login(request, env))
+    case 'POST /api/auth/recover':
+      return Response.json(await recover(request, env))
   }
   const user = await authorize(request, env)
   switch (`${request.method} ${url.pathname}`) {
@@ -111,6 +113,8 @@ async function route(request: Request, url: URL, env: Env): Promise<Response> {
     case 'POST /api/auth/password':
       await changePassword(request, user, env)
       return new Response(null, { status: 204 })
+    case 'POST /api/auth/recovery':
+      return Response.json(await renewRecovery(request, user, env))
     case 'POST /api/auth/delete':
       await deleteAccount(request, user, env)
       return new Response(null, { status: 204 })
@@ -165,15 +169,17 @@ interface Credentials {
   password: string
   /** 계정 이전의 비밀 키. 맞으면 그 기록을 이어받는다. */
   claim: string
+  /** 비밀번호를 잊었을 때 쓰는 복구 코드. */
+  code: unknown
 }
 
 async function readCredentials(request: Request): Promise<Credentials> {
-  const { email, password, claim } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  const { email, password, claim, code } = ((await readJson(request)) ?? {}) as Record<string, unknown>
   const address = typeof email === 'string' ? email.trim().toLowerCase() : ''
   if (address.length > MAX_EMAIL || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
     throw new HttpError(400, '이메일 형식이 잘못됐습니다.')
   }
-  return { email: address, password: readPassword(password), claim: typeof claim === 'string' ? claim : '' }
+  return { email: address, password: readPassword(password), claim: typeof claim === 'string' ? claim : '', code }
 }
 
 function readPassword(value: unknown) {
@@ -190,18 +196,70 @@ async function signup(request: Request, env: Env) {
     throw new HttpError(409, '이미 가입한 이메일입니다.')
   }
   const stored = await hashPassword(password)
+  const recovery = recoveryCode()
   const claimed =
     (await sameSecret(claim, env.ACCESS_KEY)) &&
     (await env.DB.prepare(
-      'UPDATE users SET email = ?1, password = ?2 WHERE id = (SELECT id FROM users WHERE email IS NULL LIMIT 1) RETURNING id',
+      'UPDATE users SET email = ?1, password = ?2, recovery = ?3 WHERE id = (SELECT id FROM users WHERE email IS NULL LIMIT 1) RETURNING id',
     )
-      .bind(email, stored)
+      .bind(email, stored, await hash(recovery))
       .first<string>('id'))
   const user = claimed || crypto.randomUUID()
   if (!claimed) {
-    await env.DB.prepare('INSERT INTO users (id, email, password) VALUES (?1, ?2, ?3)').bind(user, email, stored).run()
+    await env.DB.prepare('INSERT INTO users (id, email, password, recovery) VALUES (?1, ?2, ?3, ?4)')
+      .bind(user, email, stored, await hash(recovery))
+      .run()
   }
-  return { token: await startSession(env, user), id: user, email }
+  return { token: await startSession(env, user), id: user, email, recovery }
+}
+
+/** 헷갈리는 글자(0, O, 1, I)를 뺀 16자. 80비트라 해시만 둬도 맞혀볼 수 없다. */
+function recoveryCode() {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  const code = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => letters[byte % letters.length]).join('')
+  return code.match(/.{4}/g)!.join('-')
+}
+
+function readRecoveryCode(value: unknown) {
+  const code = typeof value === 'string' ? value.toUpperCase().replace(/[^A-Z0-9]/g, '') : ''
+  return code.length === 16 ? code.match(/.{4}/g)!.join('-') : ''
+}
+
+/** 복구 코드로 새 비밀번호를 정한다. 쓴 코드는 바꾸고 모든 기기를 로그아웃시킨다. */
+async function recover(request: Request, env: Env) {
+  const { email, password, code } = await readCredentials(request)
+  const hour = new Date().toISOString().slice(0, 13)
+  const counters = [`login:${email}`, `login-ip:${clientIp(request)}`]
+  await checkLimit(env, counters[0], hour, LOGIN_FAILS_PER_EMAIL)
+  await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
+  const found = await env.DB.prepare('SELECT id, recovery FROM users WHERE email = ?1')
+    .bind(email)
+    .first<{ id: string; recovery: string | null }>()
+  const given = readRecoveryCode(code)
+  const encoder = new TextEncoder()
+  if (!found?.recovery || !given || !sameBytes(encoder.encode(await hash(given)), encoder.encode(found.recovery))) {
+    for (const name of counters) await spend(env, name, hour, Infinity)
+    throw new HttpError(401, '이메일이나 복구 코드가 맞지 않습니다.')
+  }
+  const recovery = recoveryCode()
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET password = ?1, recovery = ?2 WHERE id = ?3').bind(
+      await hashPassword(password),
+      await hash(recovery),
+      found.id,
+    ),
+    env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(found.id),
+  ])
+  return { token: await startSession(env, found.id), id: found.id, email, recovery }
+}
+
+/** 복구 코드를 새로 받는다. 이전 코드는 더 쓸 수 없다. */
+async function renewRecovery(request: Request, user: string, env: Env) {
+  const { password } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  await confirmPassword(password, user, env)
+  const recovery = recoveryCode()
+  await env.DB.prepare('UPDATE users SET recovery = ?1 WHERE id = ?2').bind(await hash(recovery), user).run()
+  return { recovery }
 }
 
 async function login(request: Request, env: Env) {

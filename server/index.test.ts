@@ -34,7 +34,7 @@ beforeEach(async () => {
   ])
 })
 
-async function auth(path: 'signup' | 'login', body: object) {
+async function auth(path: 'signup' | 'login' | 'recover', body: object) {
   const response = await call(`auth/${path}`, { method: 'POST', body: JSON.stringify(body) }, '')
   return { status: response.status, ...((await response.json()) as { token: string; id: string; error?: string }) }
 }
@@ -119,6 +119,30 @@ test('계정 이전의 비밀 키로 가입하면 그때까지의 기록을 이�
   expect((await signup('owner@example.com', { claim: KEY })).id).toBe(legacy)
   // 한 번 이어받으면 더는 없다.
   expect((await signup('late@example.com', { claim: KEY })).id).not.toBe(legacy)
+})
+
+test('복구 코드로 새 비밀번호를 정하면 코드가 바뀌고 다른 기기는 로그아웃된다', async () => {
+  const joined = (await signup('forgot@example.com')) as Awaited<ReturnType<typeof signup>> & { recovery: string }
+  expect(joined.recovery).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/)
+  const recover = (code: string, password = 'newpass12') =>
+    auth('recover', { email: 'forgot@example.com', code, password }) as Promise<{ status: number; token: string; recovery: string }>
+
+  expect((await recover('AAAA-AAAA-AAAA-AAAA')).status).toBe(401)
+  // 소문자나 띄어쓰기로 적어도 받는다.
+  const recovered = await recover(` ${joined.recovery.toLowerCase().replace(/-/g, ' ')} `)
+  expect(recovered.status).toBe(200)
+  expect(recovered.recovery).not.toBe(joined.recovery)
+  expect((await call('server', {}, joined.token)).status).toBe(401)
+  expect((await auth('login', { email: 'forgot@example.com', password: 'newpass12' })).status).toBe(200)
+  // 쓴 코드는 다시 쓸 수 없다.
+  expect((await recover(joined.recovery)).status).toBe(401)
+
+  const renew = (password: string) =>
+    call('auth/recovery', { method: 'POST', body: JSON.stringify({ password }) }, recovered.token)
+  expect((await renew('wrong-password')).status).toBe(403)
+  const { recovery } = (await (await renew('newpass12')).json()) as { recovery: string }
+  expect((await recover(recovered.recovery)).status).toBe(401)
+  expect((await recover(recovery, 'another12')).status).toBe(200)
 })
 
 test('비밀번호를 바꾸면 다른 기기는 다시 로그인해야 한다', async () => {

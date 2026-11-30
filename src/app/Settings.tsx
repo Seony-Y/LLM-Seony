@@ -11,7 +11,7 @@ import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
 import { requestWidgetPin } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
-import { AccountForm } from './AccountForm'
+import { AccountForm, RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { Preferences } from './Preferences'
 
@@ -229,7 +229,7 @@ interface AccountProps {
 
 function Account({ sync, attempt }: AccountProps) {
   // 비밀번호를 물어야 하는 일.
-  const [asking, setAsking] = useState<'password' | 'delete' | null>(null)
+  const [asking, setAsking] = useState<'password' | 'recovery' | 'delete' | null>(null)
   const [unsent, setUnsent] = useState(0)
   if (!serverConfigured) return null
 
@@ -262,6 +262,11 @@ function Account({ sync, attempt }: AccountProps) {
         setAsking(null)
         return '탈퇴했습니다. 서버와 이 기기의 기록을 모두 지웠습니다.'
       }
+      if (asking === 'recovery') {
+        await sync.renewRecovery(password)
+        setAsking(null)
+        return
+      }
       const next = String(form.get('next'))
       if (next.length < 8) throw new Error('새 비밀번호는 8자 이상으로 정해 주세요.')
       await sync.changePassword(password, next)
@@ -273,6 +278,7 @@ function Account({ sync, attempt }: AccountProps) {
   return (
     <>
       <p>{sync.email}로 로그인했어요.</p>
+      <RecoveryCode sync={sync} />
       <div className="account">
         <button type="button" onClick={() => sync.sync()}>
           지금 동기화
@@ -283,6 +289,9 @@ function Account({ sync, attempt }: AccountProps) {
         <button type="button" onClick={() => setAsking(asking === 'password' ? null : 'password')}>
           비밀번호 바꾸기
         </button>
+        <button type="button" onClick={() => setAsking(asking === 'recovery' ? null : 'recovery')}>
+          복구 코드 새로 받기
+        </button>
         <button type="button" onClick={() => setAsking(asking === 'delete' ? null : 'delete')}>
           탈퇴
         </button>
@@ -290,6 +299,7 @@ function Account({ sync, attempt }: AccountProps) {
       {asking && (
         <form className="login" key={asking} onSubmit={submit}>
           {asking === 'delete' && <p>서버의 기록과 백업, 이 기기의 기록까지 모두 지워지고 되살릴 수 없어요.</p>}
+          {asking === 'recovery' && <p>새 코드를 받으면 전에 받은 코드는 더 쓸 수 없어요.</p>}
           <input
             name="password"
             type="password"
@@ -302,7 +312,7 @@ function Account({ sync, attempt }: AccountProps) {
             <input name="next" type="password" autoComplete="new-password" placeholder="새 비밀번호, 8자 이상" aria-label="새 비밀번호" required />
           )}
           <div className="actions">
-            <button className="primary">{asking === 'delete' ? '탈퇴하기' : '바꾸기'}</button>
+            <button className="primary">{{ password: '바꾸기', recovery: '새로 받기', delete: '탈퇴하기' }[asking]}</button>
             <button type="button" onClick={() => setAsking(null)}>
               그만두기
             </button>

@@ -13,6 +13,7 @@
     "android:open": "cap open android",
     "test": "vitest run",
     "server:dev": "npm run build && node scripts/release.mjs && wrangler d1 migrations apply DB --local && wrangler dev",
+    "reset-password": "node scripts/reset-password.mjs",
     "server:deploy": "npm run build && node scripts/release.mjs && wrangler deploy"
   },
   "dependencies": {

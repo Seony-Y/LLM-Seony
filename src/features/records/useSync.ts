@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { database } from './db'
-import { fetchAccount, postAccount, postAuth, ServerError, serverRecords } from './serverRecords'
+import {
+  fetchAccount,
+  postAccount,
+  postAuth,
+  postRecovery,
+  ServerError,
+  serverRecords,
+  type Credentials,
+} from './serverRecords'
 import { forgetAccount, linkAccount, syncRecords } from './sync'
 
 const DEBOUNCE = 1500
@@ -12,6 +20,8 @@ export function useSync(pending: number) {
   const [email, setEmail] = useState('')
   const [error, setError] = useState('')
   const [lastSyncedAt, setLastSyncedAt] = useState('')
+  // 새로 받은 복구 코드. 저장하지 않고 사용자가 적어둘 때까지만 보여준다.
+  const [recoveryCode, setRecoveryCode] = useState('')
   const running = useRef(false)
   // 계정 이전에 쓰던 비밀 키. 가입할 때 보내 그때까지의 기록을 이어받는다.
   const legacyKey = useRef('')
@@ -77,22 +87,29 @@ export function useSync(pending: number) {
     }
   }, [sync])
 
-  async function signIn(mode: 'login' | 'signup', address: string, password: string) {
-    const session = await postAuth(mode, address, password, legacyKey.current || undefined)
+  async function signIn(mode: 'login' | 'signup' | 'recover', credentials: Credentials) {
+    const session = await postAuth(mode, { ...credentials, claim: legacyKey.current || undefined })
     await linkAccount(session.id)
     const db = await database
     await db.put('meta', session.token, 'accessKey')
     await db.put('meta', session.email, 'email')
     legacyKey.current = ''
     setError('')
+    setRecoveryCode(session.recovery ?? '')
     setEmail(session.email)
     setAccessKey(session.token)
+    return session
+  }
+
+  async function renewRecovery(password: string) {
+    setRecoveryCode(await postRecovery(accessKey, password))
   }
 
   /** 기기에서 이 계정의 기록을 지운다. 올리지 못한 기록이 있는지는 부르는 쪽에서 확인한다. */
   async function signOut() {
     await postAccount(accessKey, 'logout').catch(console.error)
     await forgetAccount()
+    setRecoveryCode('')
     setError('')
     setEmail('')
     setAccessKey('')
@@ -105,6 +122,7 @@ export function useSync(pending: number) {
   async function deleteAccount(password: string) {
     await postAccount(accessKey, 'delete', { password })
     await forgetAccount()
+    setRecoveryCode('')
     setError('')
     setEmail('')
     setAccessKey('')
@@ -116,6 +134,9 @@ export function useSync(pending: number) {
     email,
     error,
     lastSyncedAt,
+    recoveryCode,
+    dismissRecovery: () => setRecoveryCode(''),
+    renewRecovery,
     sync,
     signIn,
     signOut,
