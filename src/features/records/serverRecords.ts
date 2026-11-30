@@ -14,7 +14,14 @@ export interface ChatMessage {
 /** 웹은 앱을 내려준 서버를 그대로 쓰고, 폰 앱은 빌드할 때 정한 주소를 쓴다. */
 export const serverConfigured = !Capacitor.isNativePlatform() || env.serverUrl !== ''
 
-export class ServerError extends Error {}
+export class ServerError extends Error {
+  readonly status: number
+
+  constructor(message: string, status = 0) {
+    super(message)
+    this.status = status
+  }
+}
 
 async function call(
   accessKey: string,
@@ -39,7 +46,7 @@ async function call(
   }
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as { error?: string } | null
-    throw new ServerError(detail?.error ?? '서버에서 처리하지 못했습니다.')
+    throw new ServerError(detail?.error ?? '서버에서 처리하지 못했습니다.', response.status)
   }
   return response
 }
@@ -52,10 +59,47 @@ async function readJson<T>(response: Response): Promise<T> {
   }
 }
 
-export async function fetchServerId(accessKey: string): Promise<string> {
-  const { id } = await readJson<{ id?: string }>(await call(accessKey, 'server'))
-  if (!id) throw new ServerError('서버 DB가 준비되지 않았습니다.')
-  return id
+export interface Account {
+  id: string
+  email: string
+}
+
+export interface Session extends Account {
+  token: string
+  /** 가입하거나 복구했을 때 새로 받은 복구 코드. 이때 한 번만 보여준다. */
+  recovery?: string
+}
+
+export interface Credentials {
+  email: string
+  password: string
+  /** 계정 이전의 비밀 키. 맞으면 그때까지의 기록을 이어받는다. */
+  claim?: string
+  /** 비밀번호를 잊었을 때 쓰는 복구 코드. */
+  code?: string
+}
+
+export async function postAuth(path: 'login' | 'signup' | 'recover', credentials: Credentials): Promise<Session> {
+  return readJson<Session>(await call('', `auth/${path}`, credentials))
+}
+
+export async function postRecovery(token: string, password: string): Promise<string> {
+  const { recovery } = await readJson<{ recovery: string }>(await call(token, 'auth/recovery', { password }))
+  return recovery
+}
+
+export async function fetchAccount(token: string): Promise<Account> {
+  const account = await readJson<Partial<Account> | null>(await call(token, 'server'))
+  if (!account?.id) throw new ServerError('서버 DB가 준비되지 않았습니다.')
+  return account as Account
+}
+
+export async function postAccount(
+  token: string,
+  path: 'logout' | 'password' | 'delete',
+  body: object = {},
+): Promise<void> {
+  await call(token, `auth/${path}`, body)
 }
 
 export function serverRecords(accessKey: string): RemoteRecords {

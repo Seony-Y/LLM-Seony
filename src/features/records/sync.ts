@@ -20,27 +20,47 @@ export interface RemoteRecords {
 
 const PUSH_ROWS = 100
 
-/** 사용자가 서버를 연결할 때 부른다. 다른 서버로 바꿨다면 기기의 기록을 모두 다시 올린다. */
-export async function linkServer(serverId: string): Promise<void> {
+/**
+ * 로그인할 때 부른다. 계정 없이 쓰던 기록은 이 계정으로 올리고,
+ * 다른 계정이 쓰던 기록이 남아 있으면 섞이지 않게 지운다.
+ * serverId는 계정 이전에는 서버 DB의 id였고, 그 기록을 이어받은 계정은 같은 id를 쓴다.
+ */
+export async function linkAccount(userId: string): Promise<void> {
   const transaction = (await database).transaction(['records', 'meta'], 'readwrite')
   const records = transaction.objectStore('records')
   const meta = transaction.objectStore('meta')
   const previous = await meta.get('serverId')
-  if (previous !== serverId) {
+  if (previous !== userId) {
+    if (previous) await records.clear()
     for (const record of await records.getAll()) await records.put({ ...record, dirty: 1 })
     await meta.delete('cursor')
     await meta.delete('lastSyncedAt')
-    await meta.put(serverId, 'serverId')
+    await meta.put(userId, 'serverId')
   }
   await transaction.done
   notifyRecords()
 }
 
+/** 서버로 아직 보내지 못한 기록 수. */
+export async function countUnsent(): Promise<number> {
+  return (await database).countFromIndex('records', 'dirty', 1)
+}
+
+/** 로그아웃하면 이 계정의 기록을 기기에서 지운다. */
+export async function forgetAccount(): Promise<void> {
+  const transaction = (await database).transaction(['records', 'meta'], 'readwrite')
+  await transaction.objectStore('records').clear()
+  const meta = transaction.objectStore('meta')
+  for (const key of ['serverId', 'cursor', 'lastSyncedAt', 'accessKey', 'email']) await meta.delete(key)
+  await transaction.done
+  notifyRecords()
+}
+
 /** 기기에 먼저 저장된 변경을 올리고, 서버의 변경을 내려받는다. 나중에 수정된 값이 남는다. */
-export async function syncRecords(remote: RemoteRecords, serverId: string): Promise<void> {
+export async function syncRecords(remote: RemoteRecords, userId: string): Promise<void> {
   const db = await database
-  if ((await db.get('meta', 'serverId')) !== serverId) {
-    throw new Error('연결했던 서버와 다릅니다. 비밀 키를 다시 입력해 주세요.')
+  if ((await db.get('meta', 'serverId')) !== userId) {
+    throw new Error('로그인한 계정과 기기의 기록이 다릅니다. 다시 로그인해 주세요.')
   }
 
   const pending = await db.getAllFromIndex('records', 'dirty', 1)

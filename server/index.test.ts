@@ -4,8 +4,10 @@ import { getPlatformProxy } from 'wrangler'
 import worker, { type Env } from './index'
 
 const KEY = 'k'.repeat(40)
+const PASSWORD = 'password1'
 let env: Env
 let dispose: () => Promise<void>
+let TOKEN: string
 
 beforeAll(async () => {
   const proxy = await getPlatformProxy<Env>({ persist: false, remoteBindings: false })
@@ -19,6 +21,7 @@ beforeAll(async () => {
   for (const statement of statements.map((text) => text.trim()).filter((text) => text.length > 1)) {
     await env.DB.prepare(statement).run()
   }
+  TOKEN = (await signup('me@example.com')).token
 }, 60_000)
 
 afterAll(() => dispose())
@@ -27,10 +30,20 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM records'),
     env.DB.prepare('DELETE FROM record_history'),
+    env.DB.prepare('DELETE FROM limits'),
   ])
 })
 
-function call(path: string, init: RequestInit = {}, key = KEY, current = env) {
+async function auth(path: 'signup' | 'login' | 'recover', body: object) {
+  const response = await call(`auth/${path}`, { method: 'POST', body: JSON.stringify(body) }, '')
+  return { status: response.status, ...((await response.json()) as { token: string; id: string; error?: string }) }
+}
+
+function signup(email: string, extra: object = {}) {
+  return auth('signup', { email, password: PASSWORD, ...extra })
+}
+
+function call(path: string, init: RequestInit = {}, key = TOKEN, current = env) {
   const request = new Request(`https://server/api/${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${key}`, ...init.headers },
@@ -39,11 +52,15 @@ function call(path: string, init: RequestInit = {}, key = KEY, current = env) {
 }
 
 function push(...rows: object[]) {
-  return call('records', { method: 'POST', body: JSON.stringify(rows) })
+  return pushAs(TOKEN, ...rows)
 }
 
-async function pull(after = 0) {
-  const response = await call(`records?after=${after}`)
+function pushAs(token: string, ...rows: object[]) {
+  return call('records', { method: 'POST', body: JSON.stringify(rows) }, token)
+}
+
+async function pull(after = 0, token = TOKEN) {
+  const response = await call(`records?after=${after}`, {}, token)
   return (await response.json()) as { id: string; data: { t: string }; seq: number; updated_at: string }[]
 }
 
@@ -56,11 +73,110 @@ const row = (id: string, t: string, updated_at: string) => ({
   deleted_at: null,
 })
 
-test('키가 없거나 틀리면 막고, 서버 키가 약하면 열리지 않는다', async () => {
+test('로그인하지 않았거나 토큰이 틀리면 막는다', async () => {
   expect((await call('records', {}, '')).status).toBe(401)
   expect((await call('records', {}, 'wrong')).status).toBe(401)
-  expect((await call('backups', {}, 'wrong')).status).toBe(401)
-  expect((await call('records', {}, '', { ...env, ACCESS_KEY: '' })).status).toBe(500)
+  expect((await call('backups', {}, KEY)).status).toBe(401)
+})
+
+test('가입하고 로그인하며, 형식이 틀리거나 이미 있는 이메일은 받지 않는다', async () => {
+  const joined = await signup(' New@Example.com ')
+  expect(joined.status).toBe(200)
+  expect((await signup('new@example.com')).status).toBe(409)
+  expect((await signup('메일 아님')).status).toBe(400)
+  expect((await auth('signup', { email: 'short@example.com', password: '1234' })).status).toBe(400)
+
+  const logged = await auth('login', { email: 'NEW@example.com', password: PASSWORD })
+  expect(logged).toMatchObject({ status: 200, id: joined.id })
+  expect(await (await call('server', {}, logged.token)).json()).toEqual({ id: joined.id, email: 'new@example.com' })
+  expect((await auth('login', { email: 'new@example.com', password: 'wrong-password' })).status).toBe(401)
+  expect((await auth('login', { email: 'nobody@example.com', password: PASSWORD })).status).toBe(401)
+
+  expect((await call('auth/logout', { method: 'POST' }, logged.token)).status).toBe(204)
+  expect((await call('server', {}, logged.token)).status).toBe(401)
+  expect((await call('server', {}, joined.token)).status).toBe(200)
+})
+
+test('로그인을 계속 틀리면 잠시 막는다', async () => {
+  await signup('locked@example.com')
+  const attempt = (password: string) => auth('login', { email: 'locked@example.com', password })
+  for (let index = 0; index < 10; index += 1) expect((await attempt('wrong-password')).status).toBe(401)
+  expect((await attempt(PASSWORD)).status).toBe(429)
+})
+
+test('계정마다 기록이 나뉘고, 같은 id여도 서로 덮지 않는다', async () => {
+  const other = (await signup('other@example.com')).token
+  await push(row('settings', '내 설정', '2026-01-01T00:00:00Z'))
+  await pushAs(other, row('settings', '남의 설정', '2026-02-01T00:00:00Z'))
+  expect((await pull()).map(({ data }) => data.t)).toEqual(['내 설정'])
+  expect((await pull(0, other)).map(({ data }) => data.t)).toEqual(['남의 설정'])
+})
+
+test('계정 이전의 비밀 키로 가입하면 그때까지의 기록을 이어받는다', async () => {
+  const legacy = await env.DB.prepare('SELECT id FROM users WHERE email IS NULL').first<string>('id')
+  expect(legacy).toBeTruthy()
+  expect((await signup('stranger@example.com', { claim: 'x'.repeat(40) })).id).not.toBe(legacy)
+  expect((await signup('owner@example.com', { claim: KEY })).id).toBe(legacy)
+  // 한 번 이어받으면 더는 없다.
+  expect((await signup('late@example.com', { claim: KEY })).id).not.toBe(legacy)
+})
+
+test('복구 코드로 새 비밀번호를 정하면 코드가 바뀌고 다른 기기는 로그아웃된다', async () => {
+  const joined = (await signup('forgot@example.com')) as Awaited<ReturnType<typeof signup>> & { recovery: string }
+  expect(joined.recovery).toMatch(/^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/)
+  const recover = (code: string, password = 'newpass12') =>
+    auth('recover', { email: 'forgot@example.com', code, password }) as Promise<{ status: number; token: string; recovery: string }>
+
+  expect((await recover('AAAA-AAAA-AAAA-AAAA')).status).toBe(401)
+  // 소문자나 띄어쓰기로 적어도 받는다.
+  const recovered = await recover(` ${joined.recovery.toLowerCase().replace(/-/g, ' ')} `)
+  expect(recovered.status).toBe(200)
+  expect(recovered.recovery).not.toBe(joined.recovery)
+  expect((await call('server', {}, joined.token)).status).toBe(401)
+  expect((await auth('login', { email: 'forgot@example.com', password: 'newpass12' })).status).toBe(200)
+  // 쓴 코드는 다시 쓸 수 없다.
+  expect((await recover(joined.recovery)).status).toBe(401)
+
+  const renew = (password: string) =>
+    call('auth/recovery', { method: 'POST', body: JSON.stringify({ password }) }, recovered.token)
+  expect((await renew('wrong-password')).status).toBe(403)
+  const { recovery } = (await (await renew('newpass12')).json()) as { recovery: string }
+  expect((await recover(recovered.recovery)).status).toBe(401)
+  expect((await recover(recovery, 'another12')).status).toBe(200)
+})
+
+test('비밀번호를 바꾸면 다른 기기는 다시 로그인해야 한다', async () => {
+  const first = await signup('change@example.com')
+  const second = await auth('login', { email: 'change@example.com', password: PASSWORD })
+  const change = (body: object) =>
+    call('auth/password', { method: 'POST', body: JSON.stringify(body) }, first.token)
+  expect((await change({ password: 'wrong-password', next: 'password2' })).status).toBe(403)
+  expect((await change({ password: PASSWORD, next: 'password2' })).status).toBe(204)
+  expect((await call('server', {}, first.token)).status).toBe(200)
+  expect((await call('server', {}, second.token)).status).toBe(401)
+  expect((await auth('login', { email: 'change@example.com', password: 'password2' })).status).toBe(200)
+})
+
+test('탈퇴하면 기록과 백업까지 지운다', async () => {
+  const { token, id } = await signup('leave@example.com')
+  await pushAs(token, row('a', 'x', '2026-01-01T00:00:00Z'))
+  await worker.scheduled({ scheduledTime: Date.now() } as never, env)
+  const remove = (password: string) => call('auth/delete', { method: 'POST', body: JSON.stringify({ password }) }, token)
+  expect((await remove('wrong-password')).status).toBe(403)
+  expect((await remove(PASSWORD)).status).toBe(204)
+  expect((await call('server', {}, token)).status).toBe(401)
+  expect(await env.DB.prepare('SELECT count(*) AS n FROM records WHERE user_id = ?1').bind(id).first('n')).toBe(0)
+  expect((await env.BACKUPS.list({ prefix: `${id}/` })).keys).toHaveLength(0)
+  expect((await auth('login', { email: 'leave@example.com', password: PASSWORD })).status).toBe(401)
+})
+
+test('하루에 쓸 수 있는 AI 횟수를 넘으면 막는다', async () => {
+  const AI = { run: async () => ({ choices: [{ message: { content: '네' } }] }) }
+  const today = new Date().toISOString().slice(0, 10)
+  const { id } = (await (await call('server')).json()) as { id: string }
+  await env.DB.prepare('INSERT INTO limits (name, slot, count) VALUES (?1, ?2, 500)').bind(`chat:${id}`, today).run()
+  const body = JSON.stringify([{ role: 'user', content: '안녕' }])
+  expect((await call('chat', { method: 'POST', body }, TOKEN, { ...env, AI })).status).toBe(429)
 })
 
 test('나중 값이 이기고 이전 값은 이력에 남는다', async () => {
@@ -119,17 +235,25 @@ test('앱 출처에만 CORS를 연다', async () => {
   expect((await preflight('https://evil.example')).headers.get('Access-Control-Allow-Origin')).toBeNull()
 })
 
-test('매일 백업을 만들고 다시 읽을 수 있다', async () => {
+test('매일 계정마다 백업을 만들고 자기 것만 읽을 수 있다', async () => {
+  const other = (await signup('backup@example.com')).token
   await push(row('a', 'x', '2026-01-01T00:00:00Z'))
-  await worker.scheduled({ scheduledTime: Date.UTC(2026, 10, 24, 18) } as never, env)
-  expect(await (await call('backups')).json()).toContain('2026-11-24')
-  const saved = (await (await call('backups/2026-11-24')).json()) as { version: number; records: object[] }
+  await pushAs(other, row('b', 'y', '2026-01-01T00:00:00Z'))
+  const now = Date.now()
+  const today = new Date(now).toISOString().slice(0, 10)
+  await worker.scheduled({ scheduledTime: now } as never, env)
+  expect(await (await call('backups')).json()).toContain(today)
+  const saved = (await (await call(`backups/${today}`)).json()) as { version: number; records: object[] }
   expect(saved.version).toBe(1)
-  expect(saved.records[0]).toMatchObject({ id: 'a', kind: 'todo', createdAt: '2026-01-01T00:00:00.000Z' })
+  expect(saved.records).toEqual([
+    expect.objectContaining({ id: 'a', kind: 'todo', createdAt: '2026-01-01T00:00:00.000Z' }),
+  ])
+  const theirs = (await (await call(`backups/${today}`, {}, other)).json()) as { records: object[] }
+  expect(theirs.records).toEqual([expect.objectContaining({ id: 'b' })])
   expect((await call('backups/2020-01-01')).status).toBe(404)
 })
 
-test('대화는 비밀 키가 있을 때만 AI에게 넘긴다', async () => {
+test('대화는 로그인했을 때만 AI에게 넘긴다', async () => {
   const asked: unknown[] = []
   const AI = {
     run: async (_model: string, input: object) => {
@@ -137,7 +261,7 @@ test('대화는 비밀 키가 있을 때만 AI에게 넘긴다', async () => {
       return { choices: [{ message: { content: ' 안녕하세요. ' } }] }
     },
   }
-  const send = (body: unknown, key = KEY) =>
+  const send = (body: unknown, key = TOKEN) =>
     call('chat', { method: 'POST', body: JSON.stringify(body) }, key, { ...env, AI })
   const messages = [{ role: 'user', content: '안녕' }]
 
@@ -153,7 +277,7 @@ test('대화는 비밀 키가 있을 때만 AI에게 넘긴다', async () => {
 test('AI가 실패하면 502로 알린다', async () => {
   const AI = { run: () => Promise.reject(new Error('한도 초과')) }
   const body = JSON.stringify([{ role: 'user', content: '안녕' }])
-  expect((await call('chat', { method: 'POST', body }, KEY, { ...env, AI })).status).toBe(502)
+  expect((await call('chat', { method: 'POST', body }, TOKEN, { ...env, AI })).status).toBe(502)
 })
 
 test('대화는 고친 이력을 남기지 않고 7일 뒤에 지운다', async () => {
@@ -181,7 +305,7 @@ test('이동 시간은 카카오에서 장소를 찾고 차로 걸리는 분을 
     return Response.json({ routes: [{ result_code: 0, summary: { duration: 1830 } }] })
   })
   const send = (body: unknown, current: Env = { ...env, KAKAO_REST_KEY: 'kakao' }) =>
-    call('travel', { method: 'POST', body: JSON.stringify(body) }, KEY, current)
+    call('travel', { method: 'POST', body: JSON.stringify(body) }, TOKEN, current)
   const from = { latitude: 37.5, longitude: 127 }
   try {
     expect(await (await send({ from, to: '강남역' })).json()).toEqual({ place: '강남역 2호선', minutes: 31 })
@@ -212,7 +336,7 @@ test('장소 후보를 주고, 고른 좌표가 있으면 다시 찾지 않고 �
     return Response.json({ routes: [{ result_code: 0, summary: { duration: 600 } }] })
   })
   const current = { ...env, KAKAO_REST_KEY: 'kakao' }
-  const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) }, KEY, current)
+  const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) }, TOKEN, current)
   try {
     expect(await (await post('places', { query: '스타벅스', near: { latitude: 37.4, longitude: 127 } })).json()).toEqual([
       { name: '스타벅스 강남역점', address: '서울 강남구 강남대로 390', latitude: 37.5, longitude: 127.03 },

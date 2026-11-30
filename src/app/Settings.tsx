@@ -7,9 +7,11 @@ import { emptyTrash, saveRecord, setDeleted } from '../features/records/recordSt
 import { applyUpdate, type UpdateStatus } from '../features/update/appUpdate'
 import { SETTINGS_ID, type AssistantRecord } from '../features/records/types'
 import { serverConfigured } from '../features/records/serverRecords'
+import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
 import { requestWidgetPin } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
+import { AccountForm, RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { Preferences } from './Preferences'
 
@@ -145,7 +147,7 @@ export function Settings({ records, sync, open, updateStatus, onClose, onOnboard
         )}
 
         <p role={sync.error ? 'alert' : 'status'}>{sync.error || saveStatus(sync, records.pending)}</p>
-        <Server sync={sync} attempt={attempt} />
+        <Account sync={sync} attempt={attempt} />
 
         <div className="actions">
           <button type="button" onClick={() => attempt(exportBackup)}>
@@ -220,64 +222,112 @@ function recordTitle(record: AssistantRecord) {
   return record.kind === 'setting' ? '설정' : '대화'
 }
 
-interface ServerProps {
+interface AccountProps {
   sync: Sync
   attempt: (action: () => Promise<string | void>) => Promise<void>
 }
 
-function Server({ sync, attempt }: ServerProps) {
-  const [visible, setVisible] = useState(false)
+function Account({ sync, attempt }: AccountProps) {
+  // 비밀번호를 물어야 하는 일.
+  const [asking, setAsking] = useState<'password' | 'recovery' | 'delete' | null>(null)
+  const [unsent, setUnsent] = useState(0)
   if (!serverConfigured) return null
 
-  if (sync.connected) {
+  if (!sync.connected) {
     return (
-      <div className="account">
-        <button type="button" onClick={() => sync.sync()}>
-          지금 동기화
-        </button>
-        <button
-          type="button"
-          onClick={() =>
-            attempt(async () => {
-              await sync.disconnect()
-              return '연결을 끊었습니다. 기록은 이 기기에 남아 있습니다.'
-            })
-          }
-        >
-          서버 연결 끊기
-        </button>
-      </div>
+      <AccountForm className="login" sync={sync} onSignedIn={() => void attempt(async () => '로그인했습니다.')}>
+        <p>로그인하면 기록을 서버에 보관하고 다른 기기에서도 이어 써요.</p>
+      </AccountForm>
     )
+  }
+
+  async function signOut(force: boolean) {
+    if (!force) {
+      await sync.sync()
+      const left = await countUnsent()
+      if (left) return setUnsent(left)
+    }
+    setUnsent(0)
+    await sync.signOut()
+    return '로그아웃했습니다. 이 기기의 기록도 지웠습니다.'
   }
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const key = String(new FormData(event.currentTarget).get('key')).trim()
+    const form = new FormData(event.currentTarget)
+    const password = String(form.get('password'))
     void attempt(async () => {
-      await sync.connect(key)
-      return '서버에 연결했습니다.'
+      if (asking === 'delete') {
+        await sync.deleteAccount(password)
+        setAsking(null)
+        return '탈퇴했습니다. 서버와 이 기기의 기록을 모두 지웠습니다.'
+      }
+      if (asking === 'recovery') {
+        await sync.renewRecovery(password)
+        setAsking(null)
+        return
+      }
+      const next = String(form.get('next'))
+      if (next.length < 8) throw new Error('새 비밀번호는 8자 이상으로 정해 주세요.')
+      await sync.changePassword(password, next)
+      setAsking(null)
+      return '비밀번호를 바꿨습니다. 다른 기기는 다시 로그인해야 해요.'
     })
   }
 
   return (
-    <form className="login" onSubmit={submit}>
-      <input
-        name="key"
-        type={visible ? 'text' : 'password'}
-        autoCapitalize="off"
-        autoComplete="current-password"
-        autoCorrect="off"
-        spellCheck={false}
-        placeholder="서버 비밀 키"
-        aria-label="서버 비밀 키"
-        required
-      />
-      <div className="actions">
-        <button className="primary">서버 연결</button>
-        <button type="button" onClick={() => setVisible(!visible)}>
-          {visible ? '키 가리기' : '키 보기'}
+    <>
+      <p>{sync.email}로 로그인했어요.</p>
+      <RecoveryCode sync={sync} />
+      <div className="account">
+        <button type="button" onClick={() => sync.sync()}>
+          지금 동기화
+        </button>
+        <button type="button" onClick={() => attempt(() => signOut(false))}>
+          로그아웃
+        </button>
+        <button type="button" onClick={() => setAsking(asking === 'password' ? null : 'password')}>
+          비밀번호 바꾸기
+        </button>
+        <button type="button" onClick={() => setAsking(asking === 'recovery' ? null : 'recovery')}>
+          복구 코드 새로 받기
+        </button>
+        <button type="button" onClick={() => setAsking(asking === 'delete' ? null : 'delete')}>
+          탈퇴
         </button>
       </div>
-    </form>
+      {asking && (
+        <form className="login" key={asking} onSubmit={submit}>
+          {asking === 'delete' && <p>서버의 기록과 백업, 이 기기의 기록까지 모두 지워지고 되살릴 수 없어요.</p>}
+          {asking === 'recovery' && <p>새 코드를 받으면 전에 받은 코드는 더 쓸 수 없어요.</p>}
+          <input
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            placeholder="지금 비밀번호"
+            aria-label="지금 비밀번호"
+            required
+          />
+          {asking === 'password' && (
+            <input name="next" type="password" autoComplete="new-password" placeholder="새 비밀번호, 8자 이상" aria-label="새 비밀번호" required />
+          )}
+          <div className="actions">
+            <button className="primary">{{ password: '바꾸기', recovery: '새로 받기', delete: '탈퇴하기' }[asking]}</button>
+            <button type="button" onClick={() => setAsking(null)}>
+              그만두기
+            </button>
+          </div>
+        </form>
+      )}
+      {unsent > 0 && (
+        <ConfirmModal
+          title="그래도 로그아웃할까요?"
+          body={`아직 서버로 보내지 못한 기록 ${unsent}개가 이 기기에서 사라져요.`}
+          confirmLabel="로그아웃"
+          onCancel={() => setUnsent(0)}
+          onConfirm={() => void attempt(() => signOut(true))}
+        />
+      )}
+    </>
   )
 }
