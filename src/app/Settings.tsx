@@ -15,6 +15,7 @@ import { googleConfigured } from '../features/records/google'
 import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { GoogleButton } from './GoogleButton'
+import { GUIDE_PATH } from './GuidePage'
 import { Preferences } from './Preferences'
 
 interface SettingsProps {
@@ -128,6 +129,9 @@ export function Settings({ records, sync, open, updateStatus, onClose, onOnboard
         <div className="settings-buttons">
           <button type="button" onClick={onOnboarding}>
             처음 안내 다시 보기
+          </button>
+          <button type="button" onClick={() => location.assign(GUIDE_PATH)}>
+            사용 방법
           </button>
           {isNative && (
             <button type="button" onClick={() => attempt(requestWidgetPin)}>

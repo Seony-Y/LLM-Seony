@@ -2,6 +2,7 @@ import { googleConfigured } from '../features/records/google'
 import type { Sync } from '../features/records/useSync'
 import { AccountForm, RecoveryCode } from './AccountForm'
 import { GoogleButton } from './GoogleButton'
+import { GUIDE_PATH } from './GuidePage'
 
 /** 앱을 열면 가장 먼저 보이는 화면. 로그인해야 나머지 기능을 쓴다. */
 export function Login({ sync }: { sync: Sync }) {
@@ -29,6 +30,9 @@ export function Login({ sync }: { sync: Sync }) {
           )}
         </div>
       </div>
+      <a className="guide-link" href={GUIDE_PATH}>
+        어떻게 쓰는지 궁금해요
+      </a>
     </main>
   )
 }
