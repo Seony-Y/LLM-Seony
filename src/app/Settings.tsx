@@ -11,7 +11,7 @@ import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
 import { requestWidgetPin } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
-import { AccountForm, RecoveryCode } from './AccountForm'
+import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { Preferences } from './Preferences'
 
@@ -231,15 +231,8 @@ function Account({ sync, attempt }: AccountProps) {
   // 비밀번호를 물어야 하는 일.
   const [asking, setAsking] = useState<'password' | 'recovery' | 'delete' | null>(null)
   const [unsent, setUnsent] = useState(0)
-  if (!serverConfigured) return null
-
-  if (!sync.connected) {
-    return (
-      <AccountForm className="login" sync={sync} onSignedIn={() => void attempt(async () => '로그인했습니다.')}>
-        <p>로그인하면 기록을 서버에 보관하고 다른 기기에서도 이어 써요.</p>
-      </AccountForm>
-    )
-  }
+  // 로그인은 첫 화면에서 한다. 로그아웃하면 그 화면으로 돌아간다.
+  if (!serverConfigured || !sync.connected) return null
 
   async function signOut(force: boolean) {
     if (!force) {

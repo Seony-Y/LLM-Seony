@@ -8,29 +8,23 @@ import {
 } from '../features/notify/notifications'
 import { hasWeatherPermission } from '../features/online/weather'
 import { saveRecord } from '../features/records/recordStore'
-import { serverConfigured } from '../features/records/serverRecords'
 import { SETTINGS_ID } from '../features/records/types'
 import type { Records } from '../features/records/useRecords'
-import type { Sync } from '../features/records/useSync'
-import { AccountForm, RecoveryCode } from './AccountForm'
 
 interface OnboardingProps {
   records: Records
-  sync: Sync
   /** 위치를 허용받고 날씨를 불러온다. */
   onLocation: () => Promise<unknown>
   onClose: () => void
 }
 
-type Step = 'server' | 'names' | 'alerts' | 'location' | 'done'
+type Step = 'names' | 'alerts' | 'location' | 'done'
 
-/** 처음 켰을 때 흩어진 설정을 한 화면씩 차례로 맞춘다. 모두 건너뛸 수 있다. */
-export function Onboarding({ records, sync, onLocation, onClose }: OnboardingProps) {
+/** 처음 켰을 때 흩어진 설정을 한 화면씩 차례로 맞춘다. 모두 건너뛸 수 있다. 로그인은 그 전에 마친다. */
+export function Onboarding({ records, onLocation, onClose }: OnboardingProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const isNative = Capacitor.isNativePlatform()
-  // 다른 기기의 기록을 먼저 받아야 이름에 그 값이 채워진다.
   const steps: Step[] = [
-    ...(serverConfigured ? ['server' as const] : []),
     'names',
     ...(isNative ? ['alerts' as const] : []),
     'location',
@@ -137,32 +131,6 @@ export function Onboarding({ records, sync, onLocation, onClose }: OnboardingPro
           ))}
         </ol>
 
-        {step === 'server' &&
-          (sync.connected ? (
-            <section>
-              <h2>로그인돼 있어요</h2>
-              <p className="status">{sync.email}의 기록을 이어서 써요.</p>
-              {sync.recoveryCode ? (
-                <RecoveryCode sync={sync} />
-              ) : (
-                <div className="actions">
-                  <button className="primary" type="button" onClick={next}>
-                    다음
-                  </button>
-                </div>
-              )}
-            </section>
-          ) : (
-            // 복구 코드를 받았으면 적어둘 때까지 넘어가지 않는다.
-            <AccountForm sync={sync} extra={skip} onSignedIn={(session) => !session.recovery && next()}>
-              <h2>로그인할까요?</h2>
-              <p>
-                로그인하면 기록을 서버에 보관하고 다른 기기에서도 이어 써요. 출발 알림과 {settings.assistantName}와의
-                대화도 로그인해야 돼요. 처음이면 가입부터 해요.
-              </p>
-            </AccountForm>
-          ))}
-
         {step === 'names' && (
           <form onSubmit={saveNames}>
             <h2>반가워요!</h2>
@@ -238,9 +206,6 @@ export function Onboarding({ records, sync, onLocation, onClose }: OnboardingPro
           <section>
             <h2>준비됐어요!</h2>
             <ul className="summary">
-              {serverConfigured && (
-                <li className={sync.connected ? 'on' : undefined}>계정 {sync.connected ? '로그인됨' : '로그인 안 함'}</li>
-              )}
               {isNative && <li className={alerts?.granted ? 'on' : undefined}>알림 {alerts?.granted ? '켜짐' : '꺼짐'}</li>}
               <li className={located ? 'on' : undefined}>위치 {located ? '허용됨' : '허용 안 함'}</li>
             </ul>

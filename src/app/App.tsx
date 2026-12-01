@@ -38,10 +38,11 @@ import { saveRecord } from '../features/records/recordStore'
 import type { AssistantRecord } from '../features/records/types'
 import { clearTalk, removeTurn, saveTurn } from '../features/records/talkStore'
 import { serverConfigured } from '../features/records/serverRecords'
-import { useRecords } from '../features/records/useRecords'
-import { useSync } from '../features/records/useSync'
+import { useRecords, type Records } from '../features/records/useRecords'
+import { useSync, type Sync } from '../features/records/useSync'
 import { Room } from '../features/room/Room'
 import type { RoomTarget } from '../features/room/diorama'
+import type { UpdateStatus } from '../features/update/appUpdate'
 import { useUpdate } from '../features/update/useUpdate'
 import {
   onWidgetPrompt,
@@ -53,6 +54,7 @@ import { buildTimeline, todoItems } from '../features/widget/timeline'
 import { AddForm, type AddKind } from './AddForm'
 import type { Draft } from './ConfirmCard'
 import { Conversation, type Exchange } from './Conversation'
+import { Login } from './Login'
 import { RecordList, type View } from './RecordList'
 import { Onboarding } from './Onboarding'
 import { Settings } from './Settings'
@@ -111,6 +113,28 @@ function App() {
   useViewport()
   const records = useRecords()
   const sync = useSync(records.pending)
+  // 로그인 화면에서도 업데이트를 받아, 로그인이 고장 나도 고친 화면을 내보낼 수 있게 한다.
+  const updateStatus = useUpdate(records.loaded)
+  // 로그인 화면에서 받은 복구 코드는 적어둘 때까지 그 화면에 붙잡아 둔다.
+  // 들어간 뒤 설정에서 새로 받는 코드는 설정에서 보여준다.
+  const [welcoming, setWelcoming] = useState(false)
+  if (!sync.connected && !welcoming) setWelcoming(true)
+  if (sync.connected && !sync.recoveryCode && welcoming) setWelcoming(false)
+
+  if (!sync.ready) return null
+  if (serverConfigured && (!sync.connected || (welcoming && sync.recoveryCode))) return <Login sync={sync} />
+
+  return <Home records={records} sync={sync} updateStatus={updateStatus} />
+}
+
+interface HomeProps {
+  records: Records
+  sync: Sync
+  updateStatus: UpdateStatus
+}
+
+/** 로그인한 뒤의 화면. 로그인 전에는 띄우지 않아 기록, 알림, 위젯 같은 기능이 돌지 않는다. */
+function Home({ records, sync, updateStatus }: HomeProps) {
   const now = useNow()
   const [weather, setWeather] = useState<TodayWeather | null>(null)
   const [view, changeView] = useState<View>('event')
@@ -137,7 +161,6 @@ function App() {
 
   const { loaded, settings, events, todos, notes, diaries, talk, bond } = records
   const gifts = useMemo(() => shownGifts(bond.level, settings.hiddenGifts), [bond.level, settings.hiddenGifts])
-  const updateStatus = useUpdate(loaded)
   const state = useMemo(
     () => ({ now, settings, events, todos, notes, weather, bondLevel: bond.level }),
     [now, settings, events, todos, notes, weather, bond.level],
@@ -162,8 +185,7 @@ function App() {
       ? editing
       : undefined
   const spoken = line ?? greeting(state)
-  const needsAttention =
-    sync.error !== '' || updateStatus !== 'latest' || (serverConfigured && !sync.connected)
+  const needsAttention = sync.error !== '' || updateStatus !== 'latest'
 
   useEffect(
     () =>
@@ -727,7 +749,6 @@ ${done}` : done,
       {onboarding && (
         <Onboarding
           records={records}
-          sync={sync}
           onLocation={enableWeather}
           onClose={() => {
             writeOnboarded()

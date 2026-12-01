@@ -22,6 +22,8 @@ export function useSync(pending: number) {
   const [lastSyncedAt, setLastSyncedAt] = useState('')
   // 새로 받은 복구 코드. 저장하지 않고 사용자가 적어둘 때까지만 보여준다.
   const [recoveryCode, setRecoveryCode] = useState('')
+  // 저장된 세션을 읽었는지. 그전에는 로그인했는지 모른다.
+  const [ready, setReady] = useState(false)
   const running = useRef(false)
   // 계정 이전에 쓰던 비밀 키. 가입할 때 보내 그때까지의 기록을 이어받는다.
   const legacyKey = useRef('')
@@ -40,6 +42,7 @@ export function useSync(pending: number) {
         setEmail(saved)
       })
       .catch(console.error)
+      .finally(() => setReady(true))
   }, [])
 
   /** 세션이 끝났을 때. 기록은 남겨 같은 계정으로 다시 로그인하면 이어 쓴다. */
@@ -129,6 +132,7 @@ export function useSync(pending: number) {
   }
 
   return {
+    ready,
     connected: accessKey !== '',
     accessKey,
     email,
