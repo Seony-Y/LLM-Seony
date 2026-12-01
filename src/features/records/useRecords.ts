@@ -46,6 +46,8 @@ export function useRecords() {
     const saved = ofKind('setting').find(({ id }) => id === SETTINGS_ID)
     return {
       loaded: records !== null,
+      /** 기기에서 기록을 마지막으로 읽은 시각, ms. */
+      loadedAt,
       error,
       events: expandEvents(ofKind('event'), new Date(loadedAt)).sort((a, b) => a.data.startsAt.localeCompare(b.data.startsAt)),
       /** 펼치기 전, 저장된 그대로의 일정. 달력이 넓은 기간을 펼칠 때 쓴다. */

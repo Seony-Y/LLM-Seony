@@ -59,7 +59,8 @@ export function useSync(pending: number) {
     running.current = true
     try {
       await syncRecords(serverRecords(accessKey), (await fetchAccount(accessKey)).id)
-      setLastSyncedAt(new Date().toISOString())
+      // 기록을 다 쓴 시각이라, 이보다 뒤에 읽은 기록에는 받은 것이 모두 들어 있다.
+      setLastSyncedAt(String((await (await database).get('meta', 'lastSyncedAt')) ?? ''))
       setError('')
     } catch (cause) {
       if (cause instanceof ServerError && cause.status === 401) await expire()
@@ -96,6 +97,8 @@ export function useSync(pending: number) {
     const db = await database
     await db.put('meta', session.token, 'accessKey')
     await db.put('meta', session.email, 'email')
+    // 다른 계정이면 linkAccount가 지웠으므로 다시 받기 전까지 비어 있다.
+    setLastSyncedAt(String((await db.get('meta', 'lastSyncedAt')) ?? ''))
     legacyKey.current = ''
     setError('')
     setRecoveryCode(session.recovery ?? '')

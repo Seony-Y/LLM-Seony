@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { useEffect, useRef, useState } from 'react'
-import { exactAlarmAllowed, openExactAlarmSetting } from '../features/notify/notifications'
+import { clearNotifications, exactAlarmAllowed, openExactAlarmSetting } from '../features/notify/notifications'
 import { GIFTS } from '../features/bond/bond'
 import { exportBackup, importBackup } from '../features/records/backup'
 import { emptyTrash, saveRecord, setDeleted } from '../features/records/recordStore'
@@ -9,7 +9,7 @@ import { SETTINGS_ID, type AssistantRecord } from '../features/records/types'
 import { serverConfigured } from '../features/records/serverRecords'
 import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
-import { requestWidgetPin } from '../features/widget/roomWidget'
+import { requestWidgetPin, updateTodoWidget, updateWidget } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
 import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
@@ -242,6 +242,7 @@ function Account({ sync, attempt }: AccountProps) {
     }
     setUnsent(0)
     await sync.signOut()
+    await forgetDevice()
     return '로그아웃했습니다. 이 기기의 기록도 지웠습니다.'
   }
 
@@ -252,6 +253,7 @@ function Account({ sync, attempt }: AccountProps) {
     void attempt(async () => {
       if (asking === 'delete') {
         await sync.deleteAccount(password)
+        await forgetDevice()
         setAsking(null)
         return '탈퇴했습니다. 서버와 이 기기의 기록을 모두 지웠습니다.'
       }
@@ -323,4 +325,9 @@ function Account({ sync, attempt }: AccountProps) {
       )}
     </>
   )
+}
+
+/** 다음에 이 기기를 쓰는 사람에게 앞 계정의 알림과 위젯이 남지 않게 한다. */
+async function forgetDevice() {
+  await Promise.all([clearNotifications(), updateWidget([]), updateTodoWidget([])]).catch(console.error)
 }
