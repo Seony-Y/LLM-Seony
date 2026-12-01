@@ -25,7 +25,7 @@
 - 또리와 대화 (로그인 시 Cloudflare Workers AI. 일정·할 일·기억과 지난 대화를 함께 보냄. 대화는 7일 뒤 지움)
 - 대화에 나온 약속과 할 일을 AI가 카드로 제안 (저장은 사용자가 직접 누름)
 - 그날 대화를 담아 쓰는 비서 일기 (연결이 안 되면 정해진 글)
-- 온디바이스 AI 대화 (Android, 연결이 안 될 때 직접 고르면)
+- 온디바이스 AI 대화 (Android, 연결이 안 될 때 직접 고르면. 모델은 설정의 "폰 AI 내려받기"로 원하는 사람만 받음)
 
 ## Requirements
 
@@ -110,9 +110,9 @@ npm run android:sync
 $env:JAVA_HOME=(Get-ChildItem 'C:\Program Files\Microsoft' -Directory -Filter 'jdk-21*' | Select-Object -First 1 -ExpandProperty FullName); Push-Location android; try { .\gradlew.bat assembleDebug } finally { Pop-Location }
 ```
 
-생성된 APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 있습니다. 모델을 포함하면 약 1.4GB입니다.
+생성된 APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 있습니다. 위 명령은 모델을 넣어 약 1.4GB가 되고, 처음 쓸 때 앱 저장소로 한 번 더 복사하므로 폰에서는 그 두 배를 차지합니다.
 
-화면과 알림만 시험할 때는 모델을 빼고 빌드합니다(약 64MB, AI 대화 불가). 모델 포함 여부를 바꿀 때는 아래의 clean 작업이 필요합니다.
+다른 사람에게 줄 APK는 모델을 빼고 빌드합니다(약 64MB). 폰 AI가 필요한 사람은 설정의 "폰 AI 내려받기"로 Hugging Face의 [unsloth/Qwen3-1.7B-GGUF](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) Q4_K_M(약 1.1GB, Apache 2.0)을 받습니다. 끊기면 이어 받고, 다 받으면 SHA-256을 확인합니다. 모델이 든 APK에서는 이 버튼이 보이지 않습니다. 모델 포함 여부를 바꿀 때는 아래의 clean 작업이 필요합니다.
 
 ```powershell
 .\gradlew.bat :app:cleanPackageDebug :app:cleanMergeDebugAssets :app:cleanCompressDebugAssets :app:assembleDebug -PnoModel

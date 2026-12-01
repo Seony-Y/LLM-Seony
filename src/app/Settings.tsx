@@ -16,6 +16,7 @@ import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { GoogleButton } from './GoogleButton'
 import { GUIDE_PATH } from './GuidePage'
+import { LocalAi } from './LocalAi'
 import { Preferences } from './Preferences'
 
 interface SettingsProps {
@@ -26,9 +27,11 @@ interface SettingsProps {
   onClose: () => void
   /** 처음 안내를 다시 연다. */
   onOnboarding: () => void
+  /** 폰 AI를 받거나 지웠을 때. */
+  onLocalAi: (available: boolean) => void
 }
 
-export function Settings({ records, sync, open, updateStatus, onClose, onOnboarding }: SettingsProps) {
+export function Settings({ records, sync, open, updateStatus, onClose, onOnboarding, onLocalAi }: SettingsProps) {
   const { settings, bond } = records
   const dialog = useRef<HTMLDialogElement>(null)
   const [message, setMessage] = useState('')
@@ -154,6 +157,7 @@ export function Settings({ records, sync, open, updateStatus, onClose, onOnboard
 
         <p role={sync.error ? 'alert' : 'status'}>{sync.error || saveStatus(sync, records.pending)}</p>
         <Account sync={sync} attempt={attempt} />
+        {open && isNative && <LocalAi onChange={onLocalAi} />}
 
         <div className="actions">
           <button type="button" onClick={() => attempt(exportBackup)}>

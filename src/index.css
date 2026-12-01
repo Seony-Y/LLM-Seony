@@ -139,3 +139,42 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/*
+ * 스크롤 막대는 가장자리에서 떨어진 둥근 막대로 띄운다. 둥근 창의 모서리에 걸리지 않게 위아래를 비운다.
+ * 크롬은 scrollbar-color 같은 표준 속성이 있으면 이 모양을 무시하므로 표준 속성은 파이어폭스에만 준다.
+ */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-track {
+  margin: 18px 0;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--panel-soft) 35%, transparent) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--panel-soft) 60%, transparent);
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--panel-soft) 35%, transparent) transparent;
+  }
+}
