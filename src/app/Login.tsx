@@ -1,5 +1,7 @@
+import { googleConfigured } from '../features/records/google'
 import type { Sync } from '../features/records/useSync'
 import { AccountForm, RecoveryCode } from './AccountForm'
+import { GoogleButton } from './GoogleButton'
 
 /** 앱을 열면 가장 먼저 보이는 화면. 로그인해야 나머지 기능을 쓴다. */
 export function Login({ sync }: { sync: Sync }) {
@@ -17,6 +19,12 @@ export function Login({ sync }: { sync: Sync }) {
               <h2>로그인해 주세요</h2>
               <p>기록은 계정마다 서버에 보관돼 다른 기기에서도 이어 써요. 처음이면 가입부터 해요.</p>
               {sync.error && <p role="alert">{sync.error}</p>}
+              {googleConfigured && (
+                <>
+                  <GoogleButton onCredential={sync.signInWithGoogle} />
+                  <p className="divider">또는 이메일로</p>
+                </>
+              )}
             </AccountForm>
           )}
         </div>

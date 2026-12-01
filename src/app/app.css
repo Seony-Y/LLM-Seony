@@ -1030,6 +1030,45 @@
   max-height: none;
 }
 
+.google {
+  display: grid;
+  gap: 8px;
+}
+
+.google > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  border: 1px solid var(--line);
+  border-radius: 23px;
+  color: var(--panel-ink);
+  background: var(--panel);
+}
+
+/* 구글이 그리는 버튼은 iframe이라 가운데만 맞춘다. */
+.google > div {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.onboarding .divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.onboarding .divider::before,
+.onboarding .divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
 .onboarding::backdrop {
   background: #20243a8c;
 }

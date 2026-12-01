@@ -4,10 +4,14 @@ import {
   fetchAccount,
   postAccount,
   postAuth,
+  postGoogle,
+  postLinkGoogle,
   postRecovery,
   ServerError,
   serverRecords,
+  type Account,
   type Credentials,
+  type Session,
 } from './serverRecords'
 import { forgetAccount, linkAccount, syncRecords } from './sync'
 
@@ -24,6 +28,8 @@ export function useSync(pending: number) {
   const [recoveryCode, setRecoveryCode] = useState('')
   // 저장된 세션을 읽었는지. 그전에는 로그인했는지 모른다.
   const [ready, setReady] = useState(false)
+  // 이 계정의 로그인 방법. 서버에서 받기 전에는 모른다.
+  const [methods, setMethods] = useState<Pick<Account, 'password' | 'google'> | null>(null)
   const running = useRef(false)
   // 계정 이전에 쓰던 비밀 키. 가입할 때 보내 그때까지의 기록을 이어받는다.
   const legacyKey = useRef('')
@@ -58,7 +64,9 @@ export function useSync(pending: number) {
     if (!accessKey || running.current) return
     running.current = true
     try {
-      await syncRecords(serverRecords(accessKey), (await fetchAccount(accessKey)).id)
+      const account = await fetchAccount(accessKey)
+      setMethods({ password: account.password, google: account.google })
+      await syncRecords(serverRecords(accessKey), account.id)
       // 기록을 다 쓴 시각이라, 이보다 뒤에 읽은 기록에는 받은 것이 모두 들어 있다.
       setLastSyncedAt(String((await (await database).get('meta', 'lastSyncedAt')) ?? ''))
       setError('')
@@ -91,8 +99,16 @@ export function useSync(pending: number) {
     }
   }, [sync])
 
-  async function signIn(mode: 'login' | 'signup' | 'recover', credentials: Credentials) {
-    const session = await postAuth(mode, { ...credentials, claim: legacyKey.current || undefined })
+  function signIn(mode: 'login' | 'signup' | 'recover', credentials: Credentials) {
+    return start(postAuth(mode, { ...credentials, claim: legacyKey.current || undefined }))
+  }
+
+  function signInWithGoogle(credential: string) {
+    return start(postGoogle(credential))
+  }
+
+  async function start(request: Promise<Session>) {
+    const session = await request
     await linkAccount(session.id)
     const db = await database
     await db.put('meta', session.token, 'accessKey')
@@ -102,9 +118,15 @@ export function useSync(pending: number) {
     legacyKey.current = ''
     setError('')
     setRecoveryCode(session.recovery ?? '')
+    setMethods({ password: session.password, google: session.google })
     setEmail(session.email)
     setAccessKey(session.token)
     return session
+  }
+
+  async function linkGoogle(credential: string) {
+    const account = await postLinkGoogle(accessKey, credential)
+    setMethods({ password: account.password, google: account.google })
   }
 
   async function renewRecovery(password: string) {
@@ -114,21 +136,23 @@ export function useSync(pending: number) {
   /** 기기에서 이 계정의 기록을 지운다. 올리지 못한 기록이 있는지는 부르는 쪽에서 확인한다. */
   async function signOut() {
     await postAccount(accessKey, 'logout').catch(console.error)
-    await forgetAccount()
-    setRecoveryCode('')
-    setError('')
-    setEmail('')
-    setAccessKey('')
+    await forget()
   }
 
   async function changePassword(current: string, next: string) {
     await postAccount(accessKey, 'password', { password: current, next })
   }
 
-  async function deleteAccount(password: string) {
-    await postAccount(accessKey, 'delete', { password })
+  /** 비밀번호로, 구글로만 가입했으면 구글 ID 토큰으로 본인인지 확인한다. */
+  async function deleteAccount(confirm: { password: string } | { credential: string }) {
+    await postAccount(accessKey, 'delete', confirm)
+    await forget()
+  }
+
+  async function forget() {
     await forgetAccount()
     setRecoveryCode('')
+    setMethods(null)
     setError('')
     setEmail('')
     setAccessKey('')
@@ -144,8 +168,11 @@ export function useSync(pending: number) {
     recoveryCode,
     dismissRecovery: () => setRecoveryCode(''),
     renewRecovery,
+    methods,
     sync,
     signIn,
+    signInWithGoogle,
+    linkGoogle,
     signOut,
     changePassword,
     deleteAccount,

@@ -17,6 +17,8 @@
   ],
   "kv_namespaces": [{ "binding": "BACKUPS" }],
   "ai": { "binding": "AI" },
+  // 구글 로그인의 웹 클라이언트 ID. 비밀 값이 아니며 .env의 VITE_GOOGLE_WEB_CLIENT_ID와 같다.
+  "vars": { "GOOGLE_CLIENT_ID": "759755137924-ia5n014uhahh26gpbuu6ue6fqcptfdpv.apps.googleusercontent.com" },
   // 매일 한국 시각 새벽 3시에 백업한다.
   "triggers": { "crons": ["0 18 * * *"] }
 }

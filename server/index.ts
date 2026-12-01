@@ -3,6 +3,8 @@ export interface Env {
   BACKUPS: KVNamespace
   /** 계정 이전의 비밀 키. 이 키로 가입하면 그때까지의 기록을 이어받는다. */
   ACCESS_KEY?: string
+  /** 구글 로그인의 웹 클라이언트 ID. 앱의 VITE_GOOGLE_WEB_CLIENT_ID와 같다. 없으면 구글 로그인을 받지 않는다. */
+  GOOGLE_CLIENT_ID?: string
   /** 카카오 개발자 REST 키. 없으면 이동 시간을 계산하지 않는다. */
   KAKAO_REST_KEY?: string
   AI: { run(model: string, input: object): Promise<unknown> }
@@ -48,6 +50,10 @@ const KAKAO_TIMEOUT = 8000
 /** 이만큼 가까우면 차를 탈 일이 아니다. 길찾기는 바로 앞도 한 바퀴 도는 길로 계산한다. */
 const NEARBY_METERS = 500
 const PLACE_RESULTS = 5
+const GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs'
+const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com']
+/** 응답에 기한이 없을 때 구글 공개 키를 다시 받는 간격. */
+const GOOGLE_KEYS_TTL = 3600_000
 
 // 한 문장으로 처리해 중간에 실패해도 일부만 저장되지 않는다.
 // 더 최근에 수정된 값만 받아들이고, seq는 저장할 때마다 늘어난다.
@@ -102,11 +108,15 @@ async function route(request: Request, url: URL, env: Env): Promise<Response> {
       return Response.json(await login(request, env))
     case 'POST /api/auth/recover':
       return Response.json(await recover(request, env))
+    case 'POST /api/auth/google':
+      return Response.json(await googleLogin(request, env))
   }
   const user = await authorize(request, env)
   switch (`${request.method} ${url.pathname}`) {
     case 'GET /api/server':
-      return Response.json(await env.DB.prepare('SELECT id, email FROM users WHERE id = ?1').bind(user).first())
+      return Response.json(await account(env, user))
+    case 'POST /api/auth/google/link':
+      return Response.json(await linkGoogle(request, user, env))
     case 'POST /api/auth/logout':
       await env.DB.prepare('DELETE FROM sessions WHERE token = ?1').bind(await hash(bearer(request))).run()
       return new Response(null, { status: 204 })
@@ -210,7 +220,101 @@ async function signup(request: Request, env: Env) {
       .bind(user, email, stored, await hash(recovery))
       .run()
   }
-  return { token: await startSession(env, user), id: user, email, recovery }
+  return { token: await startSession(env, user), ...(await account(env, user)), recovery }
+}
+
+/** 계정과 로그인 방법. 앱은 이것으로 비밀번호나 구글에 맞는 설정을 보여준다. */
+async function account(env: Env, user: string) {
+  const found = await env.DB.prepare(
+    'SELECT id, email, password IS NOT NULL AS password, google IS NOT NULL AS google FROM users WHERE id = ?1',
+  )
+    .bind(user)
+    .first<{ id: string; email: string; password: number; google: number }>()
+  return found && { id: found.id, email: found.email, password: found.password === 1, google: found.google === 1 }
+}
+
+/**
+ * 구글로 로그인하거나 가입한다. 같은 이메일로 비밀번호 계정이 있으면 받지 않는다.
+ * 이메일 인증 없이 남의 주소로 먼저 가입한 사람이 그 주소 주인의 기록을 보지 못하게,
+ * 연결은 비밀번호로 로그인한 뒤 설정에서 한다.
+ */
+async function googleLogin(request: Request, env: Env) {
+  const { credential } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  const google = await verifyGoogle(credential, env)
+  const found = await env.DB.prepare('SELECT id FROM users WHERE google = ?1').bind(google.sub).first<string>('id')
+  if (found) return { token: await startSession(env, found), ...(await account(env, found)) }
+  if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?1').bind(google.email).first()) {
+    throw new HttpError(409, '이 이메일로 가입한 계정이 있어요. 이메일로 로그인한 뒤 설정에서 구글 계정을 연결해 주세요.')
+  }
+  await spend(env, `signup:${clientIp(request)}`, day(new Date()), SIGNUPS_PER_IP)
+  const user = crypto.randomUUID()
+  await env.DB.prepare('INSERT INTO users (id, email, google) VALUES (?1, ?2, ?3)').bind(user, google.email, google.sub).run()
+  return { token: await startSession(env, user), ...(await account(env, user)) }
+}
+
+/** 로그인한 계정에 구글 계정을 이어 다음부터 구글로도 로그인하게 한다. */
+async function linkGoogle(request: Request, user: string, env: Env) {
+  const { credential } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  const google = await verifyGoogle(credential, env)
+  const owner = await env.DB.prepare('SELECT id FROM users WHERE google = ?1').bind(google.sub).first<string>('id')
+  if (owner && owner !== user) throw new HttpError(409, '이 구글 계정은 다른 계정에 연결돼 있어요.')
+  await env.DB.prepare('UPDATE users SET google = ?1 WHERE id = ?2').bind(google.sub, user).run()
+  return account(env, user)
+}
+
+interface GoogleKey extends JsonWebKey {
+  kid: string
+}
+
+let googleKeys: { keys: GoogleKey[]; until: number } | null = null
+
+/** 구글 공개 키. 응답의 max-age 동안 같은 isolate에서 다시 쓴다. */
+async function fetchGoogleKeys(refresh = false) {
+  if (!refresh && googleKeys && googleKeys.until > Date.now()) return googleKeys.keys
+  const response = await fetch(GOOGLE_KEYS).catch(() => null)
+  if (!response?.ok) throw new HttpError(502, '지금은 구글 로그인을 확인하지 못합니다.')
+  const maxAge = Number(response.headers.get('Cache-Control')?.match(/max-age=(\d+)/)?.[1])
+  const { keys } = (await response.json()) as { keys: GoogleKey[] }
+  googleKeys = { keys, until: Date.now() + (maxAge > 0 ? maxAge * 1000 : GOOGLE_KEYS_TTL) }
+  return keys
+}
+
+/** 구글이 서명한 ID 토큰인지, 이 앱에 준 것인지 확인하고 계정 id와 이메일을 꺼낸다. */
+async function verifyGoogle(credential: unknown, env: Env): Promise<{ sub: string; email: string }> {
+  if (!env.GOOGLE_CLIENT_ID) throw new HttpError(503, '서버에 구글 로그인이 설정되지 않았습니다.')
+  const invalid = new HttpError(401, '구글 로그인을 확인하지 못했어요. 다시 해 주세요.')
+  const parts = typeof credential === 'string' ? credential.split('.') : []
+  if (parts.length !== 3) throw invalid
+  let header: { alg?: string; kid?: string }
+  let claims: Record<string, unknown>
+  try {
+    header = JSON.parse(new TextDecoder().decode(fromBase64url(parts[0])))
+    claims = JSON.parse(new TextDecoder().decode(fromBase64url(parts[1])))
+  } catch {
+    throw invalid
+  }
+  if (header.alg !== 'RS256') throw invalid
+  // 구글이 키를 바꾼 직후라면 한 번 새로 받는다.
+  const jwk =
+    (await fetchGoogleKeys()).find(({ kid }) => kid === header.kid) ??
+    (await fetchGoogleKeys(true)).find(({ kid }) => kid === header.kid)
+  if (!jwk) throw invalid
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
+  const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+  if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, fromBase64url(parts[2]), signed))) throw invalid
+
+  const now = Date.now()
+  const valid =
+    GOOGLE_ISSUERS.includes(String(claims.iss)) &&
+    claims.aud === env.GOOGLE_CLIENT_ID &&
+    typeof claims.exp === 'number' &&
+    claims.exp * 1000 > now - CLOCK_SKEW &&
+    typeof claims.sub === 'string' &&
+    typeof claims.email === 'string' &&
+    // 구글이 주인을 확인한 주소만 받는다.
+    (claims.email_verified === true || claims.email_verified === 'true')
+  if (!valid) throw invalid
+  return { sub: claims.sub as string, email: (claims.email as string).toLowerCase() }
 }
 
 /** 헷갈리는 글자(0, O, 1, I)를 뺀 16자. 80비트라 해시만 둬도 맞혀볼 수 없다. */
@@ -250,7 +354,7 @@ async function recover(request: Request, env: Env) {
     ),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?1').bind(found.id),
   ])
-  return { token: await startSession(env, found.id), id: found.id, email, recovery }
+  return { token: await startSession(env, found.id), ...(await account(env, found.id)), recovery }
 }
 
 /** 복구 코드를 새로 받는다. 이전 코드는 더 쓸 수 없다. */
@@ -270,14 +374,14 @@ async function login(request: Request, env: Env) {
   await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
   const found = await env.DB.prepare('SELECT id, password FROM users WHERE email = ?1')
     .bind(email)
-    .first<{ id: string; password: string }>()
-  // 없는 이메일도 같은 시간이 걸리게 한다.
+    .first<{ id: string; password: string | null }>()
+  // 없는 이메일이나 구글로만 가입한 계정도 같은 시간이 걸리게 한다. 이때 비교한 결과는 쓰지 않는다.
   const valid = await verifyPassword(password, found?.password ?? (await hashPassword(password)))
-  if (!found || !valid) {
+  if (!found?.password || !valid) {
     for (const name of counters) await spend(env, name, hour, Infinity)
     throw new HttpError(401, '이메일이나 비밀번호가 맞지 않습니다.')
   }
-  return { token: await startSession(env, found.id), id: found.id, email }
+  return { token: await startSession(env, found.id), ...(await account(env, found.id)) }
 }
 
 async function confirmPassword(password: unknown, user: string, env: Env) {
@@ -297,10 +401,15 @@ async function changePassword(request: Request, user: string, env: Env) {
   ])
 }
 
-/** 기록, 이력, 백업까지 모두 지운다. */
+/** 기록, 이력, 백업까지 모두 지운다. 구글로만 가입한 계정은 구글로 다시 확인한다. */
 async function deleteAccount(request: Request, user: string, env: Env) {
-  const { password } = ((await readJson(request)) ?? {}) as Record<string, unknown>
-  await confirmPassword(password, user, env)
+  const { password, credential } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  if (credential === undefined) await confirmPassword(password, user, env)
+  else {
+    const { sub } = await verifyGoogle(credential, env)
+    const linked = await env.DB.prepare('SELECT google FROM users WHERE id = ?1').bind(user).first<string>('google')
+    if (sub !== linked) throw new HttpError(403, '이 계정에 연결된 구글 계정이 아니에요.')
+  }
   await env.DB.batch([
     env.DB.prepare('DELETE FROM records WHERE user_id = ?1').bind(user),
     env.DB.prepare('DELETE FROM record_history WHERE user_id = ?1').bind(user),

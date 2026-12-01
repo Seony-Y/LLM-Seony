@@ -11,8 +11,10 @@ import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
 import { requestWidgetPin, updateTodoWidget, updateWidget } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
+import { googleConfigured } from '../features/records/google'
 import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
+import { GoogleButton } from './GoogleButton'
 import { Preferences } from './Preferences'
 
 interface SettingsProps {
@@ -228,11 +230,21 @@ interface AccountProps {
 }
 
 function Account({ sync, attempt }: AccountProps) {
-  // 비밀번호를 물어야 하는 일.
-  const [asking, setAsking] = useState<'password' | 'recovery' | 'delete' | null>(null)
+  // 비밀번호나 구글로 다시 확인해야 하는 일.
+  const [asking, setAsking] = useState<'password' | 'recovery' | 'delete' | 'google' | null>(null)
   const [unsent, setUnsent] = useState(0)
   // 로그인은 첫 화면에서 한다. 로그아웃하면 그 화면으로 돌아간다.
   if (!serverConfigured || !sync.connected) return null
+  // 서버에서 받기 전에는 비밀번호 계정으로 본다.
+  const hasPassword = sync.methods?.password !== false
+  const canLinkGoogle = googleConfigured && sync.methods?.google === false
+
+  async function leave(confirm: { password: string } | { credential: string }) {
+    await sync.deleteAccount(confirm)
+    await forgetDevice()
+    setAsking(null)
+    return '탈퇴했습니다. 서버와 이 기기의 기록을 모두 지웠습니다.'
+  }
 
   async function signOut(force: boolean) {
     if (!force) {
@@ -251,12 +263,7 @@ function Account({ sync, attempt }: AccountProps) {
     const form = new FormData(event.currentTarget)
     const password = String(form.get('password'))
     void attempt(async () => {
-      if (asking === 'delete') {
-        await sync.deleteAccount(password)
-        await forgetDevice()
-        setAsking(null)
-        return '탈퇴했습니다. 서버와 이 기기의 기록을 모두 지웠습니다.'
-      }
+      if (asking === 'delete') return leave({ password })
       if (asking === 'recovery') {
         await sync.renewRecovery(password)
         setAsking(null)
@@ -272,7 +279,9 @@ function Account({ sync, attempt }: AccountProps) {
 
   return (
     <>
-      <p>{sync.email}로 로그인했어요.</p>
+      <p>
+        {sync.email}로 로그인했어요.{sync.methods?.google && ' 구글 계정이 연결돼 있어요.'}
+      </p>
       <RecoveryCode sync={sync} />
       <div className="account">
         <button type="button" onClick={() => sync.sync()}>
@@ -281,17 +290,50 @@ function Account({ sync, attempt }: AccountProps) {
         <button type="button" onClick={() => attempt(() => signOut(false))}>
           로그아웃
         </button>
-        <button type="button" onClick={() => setAsking(asking === 'password' ? null : 'password')}>
-          비밀번호 바꾸기
-        </button>
-        <button type="button" onClick={() => setAsking(asking === 'recovery' ? null : 'recovery')}>
-          복구 코드 새로 받기
-        </button>
+        {hasPassword && (
+          <>
+            <button type="button" onClick={() => setAsking(asking === 'password' ? null : 'password')}>
+              비밀번호 바꾸기
+            </button>
+            <button type="button" onClick={() => setAsking(asking === 'recovery' ? null : 'recovery')}>
+              복구 코드 새로 받기
+            </button>
+          </>
+        )}
+        {canLinkGoogle && (
+          <button type="button" onClick={() => setAsking(asking === 'google' ? null : 'google')}>
+            구글 계정 연결
+          </button>
+        )}
         <button type="button" onClick={() => setAsking(asking === 'delete' ? null : 'delete')}>
           탈퇴
         </button>
       </div>
-      {asking && (
+      {asking === 'google' && (
+        <div className="login">
+          <p>연결하면 다음부터 구글로도 이 계정에 로그인해요. 비밀번호 로그인도 그대로 써요.</p>
+          <GoogleButton
+            label="구글 계정 연결"
+            onCredential={async (credential) => {
+              await sync.linkGoogle(credential)
+              setAsking(null)
+              void attempt(async () => '구글 계정을 연결했어요.')
+            }}
+          />
+        </div>
+      )}
+      {asking === 'delete' && !hasPassword && (
+        <div className="login">
+          <p>서버의 기록과 백업, 이 기기의 기록까지 모두 지워지고 되살릴 수 없어요. 구글 계정으로 한 번 더 확인해요.</p>
+          <GoogleButton label="구글로 확인하고 탈퇴" onCredential={(credential) => attempt(() => leave({ credential }))} />
+          <div className="actions">
+            <button type="button" onClick={() => setAsking(null)}>
+              그만두기
+            </button>
+          </div>
+        </div>
+      )}
+      {asking && asking !== 'google' && (asking !== 'delete' || hasPassword) && (
         <form className="login" key={asking} onSubmit={submit}>
           {asking === 'delete' && <p>서버의 기록과 백업, 이 기기의 기록까지 모두 지워지고 되살릴 수 없어요.</p>}
           {asking === 'recovery' && <p>새 코드를 받으면 전에 받은 코드는 더 쓸 수 없어요.</p>}
