@@ -156,7 +156,11 @@ function Home({ records, sync, updateStatus }: HomeProps) {
   /** 달력에서 고른, 일정을 추가할 날. */
   const [addDay, setAddDay] = useState<string>()
   const [localAi, setLocalAi] = useState(false)
-  const closeSettings = useCallback(() => setSettingsOpen(false), [])
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false)
+    // 설정을 닫은 사이에 폰 AI를 다 받았을 수 있다.
+    void localAiAvailable().then(setLocalAi)
+  }, [])
   const [onboarding, setOnboarding] = useState(false)
 
   const { loaded, settings, events, todos, notes, diaries, talk, bond } = records
@@ -752,6 +756,7 @@ ${done}` : done,
           setSettingsOpen(false)
           setOnboarding(true)
         }}
+        onLocalAi={setLocalAi}
       />
       {onboarding && (
         <Onboarding

@@ -1,11 +1,59 @@
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+
+export interface LocalAiStatus {
+  available: boolean
+  /** 내려받은 모델이라 지워서 공간을 비울 수 있는지. */
+  removable: boolean
+  downloading: boolean
+  /** 받은 바이트. 멈췄으면 이어 받을 수 있는 만큼. */
+  received: number
+  total: number
+  /** 모바일 데이터처럼 요금이 붙는 연결인지. */
+  metered: boolean
+}
 
 interface LocalLlmPlugin {
   available(): Promise<{ available: boolean }>
+  status(): Promise<LocalAiStatus>
+  download(): Promise<void>
+  cancelDownload(): Promise<void>
+  deleteModel(): Promise<void>
   chat(options: { prompt: string }): Promise<{ text: string }>
+  addListener(
+    event: 'downloadProgress',
+    listener: (progress: { received: number; total: number }) => void,
+  ): Promise<PluginListenerHandle>
 }
 
 const localLlm = registerPlugin<LocalLlmPlugin>('LocalLlm')
+
+/** 내려받을 수 없는 예전 앱이나 웹에서는 null. */
+export async function localAiStatus(): Promise<LocalAiStatus | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    return await localLlm.status()
+  } catch {
+    return null
+  }
+}
+
+/** 받는 동안 onProgress를 부른다. 멈추면 code가 'CANCELED'인 오류로 끝난다. */
+export async function downloadLocalAi(onProgress: (received: number) => void): Promise<void> {
+  const handle = await localLlm.addListener('downloadProgress', ({ received }) => onProgress(received))
+  try {
+    await localLlm.download()
+  } finally {
+    await handle.remove()
+  }
+}
+
+export function cancelLocalAiDownload(): Promise<void> {
+  return localLlm.cancelDownload()
+}
+
+export function deleteLocalAi(): Promise<void> {
+  return localLlm.deleteModel()
+}
 
 /** 모델을 뺀 앱이나 물어볼 수 없는 예전 앱에서는 쓸 수 없는 것으로 본다. */
 export async function localAiAvailable(): Promise<boolean> {
