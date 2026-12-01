@@ -1020,10 +1020,23 @@
 }
 
 .welcome {
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 12px;
   height: 100%;
+  padding: 24px 0;
   overflow-y: auto;
+}
+
+.welcome .guide-link {
+  border: 0;
+  color: var(--ink);
+  background: none;
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .welcome .onboarding {
