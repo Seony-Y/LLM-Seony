@@ -35,9 +35,11 @@ interface QuickReminder {
 }
 
 /** 앱을 열지 않고 버튼을 처리하도록 기기가 직접 띄우는 알림. 새 앱에만 있다. */
-const quickReminders = registerPlugin<{ schedule(options: { items: QuickReminder[] }): Promise<void> }>(
-  'QuickReminders',
-)
+const quickReminders = registerPlugin<{
+  schedule(options: { items: QuickReminder[] }): Promise<void>
+  /** 미뤄둔 알림까지 지운다. 더 새 앱에만 있다. */
+  clear(): Promise<void>
+}>('QuickReminders')
 /** 걸리는 시간에 더해 챙기고 나설 여유. */
 const TRAVEL_SPARE = 10 * 60_000
 /** 이보다 가까우면 출발 알림이 필요 없다. */
@@ -202,6 +204,24 @@ export function applyNotifications(state: PlanState, travel?: Map<string, Travel
     const plain = planned.filter(({ actionTypeId }) => !actionTypeId)
     if (plain.length) await LocalNotifications.schedule({ notifications: plain })
     await quickReminders.schedule({ items: planned.filter(({ actionTypeId }) => actionTypeId).map(toQuick) })
+  }
+  queue = queue.then(run, run)
+  return queue
+}
+
+/** 로그아웃하면 그 계정의 알림을 예약된 것, 미룬 것, 알림창에 떠 있는 것까지 지운다. */
+export function clearNotifications(): Promise<void> {
+  writeSnoozes([])
+  if (!Capacitor.isNativePlatform()) return queue
+  const run = async () => {
+    const { notifications } = await LocalNotifications.getPending()
+    if (notifications.length) {
+      await LocalNotifications.cancel({ notifications: notifications.map(({ id }) => ({ id })) })
+    }
+    await LocalNotifications.removeAllDeliveredNotifications()
+    if (!Capacitor.isPluginAvailable('QuickReminders')) return
+    // clear가 없는 앱에서는 미뤄둔 알림이 한 번 더 울릴 수 있다.
+    await quickReminders.clear().catch(() => quickReminders.schedule({ items: [] }))
   }
   queue = queue.then(run, run)
   return queue

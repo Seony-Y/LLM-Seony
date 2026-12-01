@@ -62,6 +62,10 @@ async function readJson<T>(response: Response): Promise<T> {
 export interface Account {
   id: string
   email: string
+  /** 비밀번호로 로그인할 수 있는지. 구글로만 가입하면 false. */
+  password: boolean
+  /** 구글 계정이 이어져 있는지. */
+  google: boolean
 }
 
 export interface Session extends Account {
@@ -81,6 +85,16 @@ export interface Credentials {
 
 export async function postAuth(path: 'login' | 'signup' | 'recover', credentials: Credentials): Promise<Session> {
   return readJson<Session>(await call('', `auth/${path}`, credentials))
+}
+
+/** 구글이 준 ID 토큰으로 로그인한다. 처음이면 가입한다. */
+export async function postGoogle(credential: string): Promise<Session> {
+  return readJson<Session>(await call('', 'auth/google', { credential }))
+}
+
+/** 로그인한 계정에 구글 계정을 잇는다. */
+export async function postLinkGoogle(token: string, credential: string): Promise<Account> {
+  return readJson<Account>(await call(token, 'auth/google/link', { credential }))
 }
 
 export async function postRecovery(token: string, password: string): Promise<string> {

@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react'
-import type { Session } from '../features/records/serverRecords'
 import type { Sync } from '../features/records/useSync'
 
 const MIN_PASSWORD = 8
@@ -8,16 +7,12 @@ type Mode = 'login' | 'signup' | 'recover'
 
 interface AccountFormProps {
   sync: Sync
-  className?: string
   /** 입력칸 위에 둔다. */
   children?: ReactNode
-  /** 버튼 줄 끝에 붙는다. */
-  extra?: ReactNode
-  onSignedIn?: (session: Session) => void
 }
 
 /** 이메일과 비밀번호로 로그인하거나 가입한다. 비밀번호를 잊었으면 복구 코드로 새로 정한다. */
-export function AccountForm({ sync, className, children, extra, onSignedIn }: AccountFormProps) {
+export function AccountForm({ sync, children }: AccountFormProps) {
   const [mode, setMode] = useState<Mode>('login')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -33,7 +28,7 @@ export function AccountForm({ sync, className, children, extra, onSignedIn }: Ac
     setBusy(true)
     setMessage('')
     try {
-      onSignedIn?.(await sync.signIn(mode, { email, password, code: String(form.get('code') ?? '') || undefined }))
+      await sync.signIn(mode, { email, password, code: String(form.get('code') ?? '') || undefined })
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : '처리하지 못했어요.')
     } finally {
@@ -47,7 +42,7 @@ export function AccountForm({ sync, className, children, extra, onSignedIn }: Ac
   }
 
   return (
-    <form className={className} onSubmit={submit}>
+    <form onSubmit={submit}>
       {children}
       {mode === 'recover' && <p>가입할 때 받은 복구 코드로 새 비밀번호를 정해요. 코드도 없으면 관리자에게 물어보세요.</p>}
       <input
@@ -97,7 +92,6 @@ export function AccountForm({ sync, className, children, extra, onSignedIn }: Ac
             비밀번호를 잊었어요
           </button>
         )}
-        {extra}
       </div>
     </form>
   )

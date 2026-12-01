@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
 		registerPlugin(DeviceActionsPlugin.class);
 		registerPlugin(RoomWidgetPlugin.class);
 		registerPlugin(QuickRemindersPlugin.class);
+		registerPlugin(GoogleSignInPlugin.class);
 		File bundle = BundleStore.INSTANCE.launch(this);
 		if (bundle != null) {
 			bridgeBuilder.setServerPath(new ServerPath(ServerPath.PathType.BASE_PATH, bundle.getAbsolutePath()));

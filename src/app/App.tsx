@@ -38,10 +38,11 @@ import { saveRecord } from '../features/records/recordStore'
 import type { AssistantRecord } from '../features/records/types'
 import { clearTalk, removeTurn, saveTurn } from '../features/records/talkStore'
 import { serverConfigured } from '../features/records/serverRecords'
-import { useRecords } from '../features/records/useRecords'
-import { useSync } from '../features/records/useSync'
+import { useRecords, type Records } from '../features/records/useRecords'
+import { useSync, type Sync } from '../features/records/useSync'
 import { Room } from '../features/room/Room'
 import type { RoomTarget } from '../features/room/diorama'
+import type { UpdateStatus } from '../features/update/appUpdate'
 import { useUpdate } from '../features/update/useUpdate'
 import {
   onWidgetPrompt,
@@ -53,6 +54,7 @@ import { buildTimeline, todoItems } from '../features/widget/timeline'
 import { AddForm, type AddKind } from './AddForm'
 import type { Draft } from './ConfirmCard'
 import { Conversation, type Exchange } from './Conversation'
+import { Login } from './Login'
 import { RecordList, type View } from './RecordList'
 import { Onboarding } from './Onboarding'
 import { Settings } from './Settings'
@@ -111,6 +113,28 @@ function App() {
   useViewport()
   const records = useRecords()
   const sync = useSync(records.pending)
+  // 로그인 화면에서도 업데이트를 받아, 로그인이 고장 나도 고친 화면을 내보낼 수 있게 한다.
+  const updateStatus = useUpdate(records.loaded)
+  // 로그인 화면에서 받은 복구 코드는 적어둘 때까지 그 화면에 붙잡아 둔다.
+  // 들어간 뒤 설정에서 새로 받는 코드는 설정에서 보여준다.
+  const [welcoming, setWelcoming] = useState(false)
+  if (!sync.connected && !welcoming) setWelcoming(true)
+  if (sync.connected && !sync.recoveryCode && welcoming) setWelcoming(false)
+
+  if (!sync.ready) return null
+  if (serverConfigured && (!sync.connected || (welcoming && sync.recoveryCode))) return <Login sync={sync} />
+
+  return <Home records={records} sync={sync} updateStatus={updateStatus} />
+}
+
+interface HomeProps {
+  records: Records
+  sync: Sync
+  updateStatus: UpdateStatus
+}
+
+/** 로그인한 뒤의 화면. 로그인 전에는 띄우지 않아 기록, 알림, 위젯 같은 기능이 돌지 않는다. */
+function Home({ records, sync, updateStatus }: HomeProps) {
   const now = useNow()
   const [weather, setWeather] = useState<TodayWeather | null>(null)
   const [view, changeView] = useState<View>('event')
@@ -137,7 +161,6 @@ function App() {
 
   const { loaded, settings, events, todos, notes, diaries, talk, bond } = records
   const gifts = useMemo(() => shownGifts(bond.level, settings.hiddenGifts), [bond.level, settings.hiddenGifts])
-  const updateStatus = useUpdate(loaded)
   const state = useMemo(
     () => ({ now, settings, events, todos, notes, weather, bondLevel: bond.level }),
     [now, settings, events, todos, notes, weather, bond.level],
@@ -162,8 +185,7 @@ function App() {
       ? editing
       : undefined
   const spoken = line ?? greeting(state)
-  const needsAttention =
-    sync.error !== '' || updateStatus !== 'latest' || (serverConfigured && !sync.connected)
+  const needsAttention = sync.error !== '' || updateStatus !== 'latest'
 
   useEffect(
     () =>
@@ -278,14 +300,17 @@ function App() {
     return () => document.removeEventListener('visibilitychange', run)
   }, [loaded])
 
-  // 처음 설치한 기기라면 흩어진 설정을 차례로 안내한다. 쓰던 기기에는 띄우지 않는다.
+  // 서버의 기록을 한 번은 받아야 처음 쓰는 계정인지, 어디까지 축하했는지 안다.
+  const synced =
+    loaded && (!serverConfigured || (sync.lastSyncedAt !== '' && records.loadedAt >= Date.parse(sync.lastSyncedAt)))
+  // 처음 쓰는 계정이라면 흩어진 설정을 차례로 안내한다. 쓰던 계정에는 띄우지 않는다.
   useEffect(() => {
-    if (!loaded || readOnboarded()) return
+    if (!synced || readOnboarded(sync.email)) return
     if ([events, todos, notes, diaries, talk].every((list) => list.length === 0)) setOnboarding(true)
-    else writeOnboarded()
-    // 기기를 연 처음 한 번만 본다.
+    else writeOnboarded(sync.email)
+    // 계정마다 처음 한 번만 본다.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded])
+  }, [synced, sync.email])
 
   // 하루에 한 번 출석을 남긴다. 설정과 따로 두어 다른 기기에서 바꾼 설정을 덮어쓰지 않는다.
   const today = localDate(now)
@@ -301,15 +326,19 @@ function App() {
   }, [loaded, todos, today])
 
   useEffect(() => {
-    if (!loaded || bond.level <= readSeenLevel()) return
-    writeSeenLevel(bond.level)
+    if (!synced) return
+    const seen = readSeenLevel(sync.email)
+    // 이 기기에서 처음 쓰는 계정이면 지금 단계까지는 축하한 것으로 친다.
+    if (seen === null) writeSeenLevel(sync.email, bond.level)
+    if (seen === null || bond.level <= seen) return
+    writeSeenLevel(sync.email, bond.level)
     const timer = setTimeout(() => {
       setCheers((count) => count + 1)
       setHops((count) => count + 1)
       setLine({ title: `이제 ${bond.name}예요!`, body: `방에 ${bond.gift}${objectParticle(bond.gift)} 들여놨어요.` })
     }, LEVEL_UP_DELAY)
     return () => clearTimeout(timer)
-  }, [loaded, bond.level, bond.name, bond.gift])
+  }, [synced, sync.email, bond.level, bond.name, bond.gift])
 
   useEffect(
     () =>
@@ -727,10 +756,9 @@ ${done}` : done,
       {onboarding && (
         <Onboarding
           records={records}
-          sync={sync}
           onLocation={enableWeather}
           onClose={() => {
-            writeOnboarded()
+            writeOnboarded(sync.email)
             setOnboarding(false)
           }}
         />
@@ -739,35 +767,36 @@ ${done}` : done,
   )
 }
 
-/** 이 기기에서 처음 안내를 봤는지. 저장할 수 없으면 기록이 없을 때 다시 보여줄 뿐이다. */
-function readOnboarded() {
+/** 이 기기에서 이 계정으로 처음 안내를 봤는지. 저장할 수 없으면 기록이 없을 때 다시 보여줄 뿐이다. */
+function readOnboarded(account: string) {
   try {
-    return localStorage.getItem(ONBOARDED_KEY) === '1'
+    return localStorage.getItem(`${ONBOARDED_KEY}:${account}`) === '1'
   } catch {
     return false
   }
 }
 
-function writeOnboarded() {
+function writeOnboarded(account: string) {
   try {
-    localStorage.setItem(ONBOARDED_KEY, '1')
+    localStorage.setItem(`${ONBOARDED_KEY}:${account}`, '1')
   } catch {
     // 다음에 기록이 없으면 다시 안내한다.
   }
 }
 
-/** 이 기기에서 축하한 단계. 저장할 수 없으면 다시 축하할 뿐이다. */
-function readSeenLevel() {
+/** 이 기기에서 이 계정에 축하한 단계. 처음 쓰는 계정이면 null. 저장할 수 없으면 다시 축하할 뿐이다. */
+function readSeenLevel(account: string) {
   try {
-    return Number(localStorage.getItem(SEEN_LEVEL_KEY) ?? 0)
+    const seen = localStorage.getItem(`${SEEN_LEVEL_KEY}:${account}`)
+    return seen === null ? null : Number(seen)
   } catch {
     return 0
   }
 }
 
-function writeSeenLevel(level: number) {
+function writeSeenLevel(account: string, level: number) {
   try {
-    localStorage.setItem(SEEN_LEVEL_KEY, String(level))
+    localStorage.setItem(`${SEEN_LEVEL_KEY}:${account}`, String(level))
   } catch {
     // 다음에 다시 축하한다.
   }

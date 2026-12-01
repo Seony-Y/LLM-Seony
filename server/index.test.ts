@@ -5,13 +5,14 @@ import worker, { type Env } from './index'
 
 const KEY = 'k'.repeat(40)
 const PASSWORD = 'password1'
+const GOOGLE_CLIENT = 'web-client.apps.googleusercontent.com'
 let env: Env
 let dispose: () => Promise<void>
 let TOKEN: string
 
 beforeAll(async () => {
   const proxy = await getPlatformProxy<Env>({ persist: false, remoteBindings: false })
-  env = { ...proxy.env, ACCESS_KEY: KEY }
+  env = { ...proxy.env, ACCESS_KEY: KEY, GOOGLE_CLIENT_ID: GOOGLE_CLIENT }
   dispose = proxy.dispose
   const files = readdirSync('server/migrations').sort()
   const source = files.map((name) => readFileSync(`server/migrations/${name}`, 'utf8')).join('\n')
@@ -88,7 +89,7 @@ test('가입하고 로그인하며, 형식이 틀리거나 이미 있는 이메�
 
   const logged = await auth('login', { email: 'NEW@example.com', password: PASSWORD })
   expect(logged).toMatchObject({ status: 200, id: joined.id })
-  expect(await (await call('server', {}, logged.token)).json()).toEqual({ id: joined.id, email: 'new@example.com' })
+  expect(await (await call('server', {}, logged.token)).json()).toEqual({ id: joined.id, email: 'new@example.com', password: true, google: false })
   expect((await auth('login', { email: 'new@example.com', password: 'wrong-password' })).status).toBe(401)
   expect((await auth('login', { email: 'nobody@example.com', password: PASSWORD })).status).toBe(401)
 
@@ -359,4 +360,119 @@ test('출석 기록을 받는다', async () => {
   const visit = { ...row('visit-2026-11-27', 'x', '2026-11-27T01:00:00Z'), kind: 'visit', data: { date: '2026-11-27' } }
   expect((await push(visit)).status).toBe(204)
   expect((await pull())[0]).toMatchObject({ id: 'visit-2026-11-27', data: { date: '2026-11-27' } })
+})
+
+/** 구글 대신 서명한 ID 토큰과, 그 공개 키를 내주는 가짜 구글. */
+let googleKeyCount = 0
+
+async function fakeGoogle() {
+  // 서버가 공개 키를 기억하므로 테스트마다 다른 키 id를 쓴다.
+  const kid = `test-key-${++googleKeyCount}`
+  const pair = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  )
+  const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid, alg: 'RS256', use: 'sig' }
+  const fetchKeys = vi.fn(async () => Response.json({ keys: [jwk] }))
+  vi.stubGlobal('fetch', fetchKeys)
+  const encode = (value: object | Uint8Array) =>
+    Buffer.from(value instanceof Uint8Array ? value : JSON.stringify(value)).toString('base64url')
+  return async (claims: object, header: object = { alg: 'RS256', kid }) => {
+    const body = {
+      iss: 'https://accounts.google.com',
+      aud: GOOGLE_CLIENT,
+      exp: Math.floor(Date.now() / 1000) + 600,
+      email_verified: true,
+      ...claims,
+    }
+    const unsigned = `${encode(header)}.${encode(body)}`
+    const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(unsigned))
+    return `${unsigned}.${encode(new Uint8Array(signature))}`
+  }
+}
+
+function google(credential: string) {
+  return call('auth/google', { method: 'POST', body: JSON.stringify({ credential }) }, '')
+}
+
+test('구글로 가입하고 다시 로그인한다', async () => {
+  const sign = await fakeGoogle()
+  try {
+    const first = await google(await sign({ sub: 'g-1', email: 'Gmail@Example.com' }))
+    expect(first.status).toBe(200)
+    const joined = (await first.json()) as { token: string; id: string; email: string; password: boolean; google: boolean }
+    expect(joined).toMatchObject({ email: 'gmail@example.com', password: false, google: true })
+    expect((await call('server', {}, joined.token)).status).toBe(200)
+
+    // 구글에서 이메일을 바꿔도 같은 계정이다.
+    const again = (await (await google(await sign({ sub: 'g-1', email: 'renamed@example.com' }))).json()) as { id: string }
+    expect(again.id).toBe(joined.id)
+    // 비밀번호가 없는 계정은 비밀번호로 로그인하거나 복구할 수 없다.
+    expect((await auth('login', { email: 'gmail@example.com', password: PASSWORD })).status).toBe(401)
+    expect((await signup('gmail@example.com')).status).toBe(409)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('구글이 서명하지 않았거나 이 앱의 토큰이 아니면 받지 않는다', async () => {
+  const sign = await fakeGoogle()
+  try {
+    const claims = { sub: 'g-2', email: 'bad@example.com' }
+    const valid = await sign(claims)
+    const [header, body] = valid.split('.')
+    const forged = `${header}.${Buffer.from(JSON.stringify({ ...claims, sub: 'g-1' })).toString('base64url')}.${valid.split('.')[2]}`
+    expect((await google(forged)).status).toBe(401)
+    expect((await google(`${header}.${body}.`)).status).toBe(401)
+    expect((await google(await sign({ ...claims, aud: 'other-app' }))).status).toBe(401)
+    expect((await google(await sign({ ...claims, iss: 'https://evil.example.com' }))).status).toBe(401)
+    expect((await google(await sign({ ...claims, exp: Math.floor(Date.now() / 1000) - 3600 }))).status).toBe(401)
+    expect((await google(await sign({ ...claims, email_verified: false }))).status).toBe(401)
+    expect((await google(await sign(claims, { alg: 'none', kid: `test-key-${googleKeyCount}` }))).status).toBe(401)
+    expect((await google(await sign(claims, { alg: 'RS256', kid: 'unknown' }))).status).toBe(401)
+    expect((await google('not-a-token')).status).toBe(401)
+    expect((await call('auth/google', { method: 'POST', body: JSON.stringify({ credential: valid }) }, '', { ...env, GOOGLE_CLIENT_ID: undefined })).status).toBe(503)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('같은 이메일의 비밀번호 계정은 로그인한 뒤에만 구글을 잇는다', async () => {
+  const sign = await fakeGoogle()
+  try {
+    const { token, id } = await signup('both@example.com')
+    const credential = await sign({ sub: 'g-3', email: 'both@example.com' })
+    // 남이 먼저 이 주소로 가입했을 수도 있으니 구글 로그인만으로는 들어가지 못한다.
+    expect((await google(credential)).status).toBe(409)
+
+    const link = (with_: string, as = token) => call('auth/google/link', { method: 'POST', body: JSON.stringify({ credential: with_ }) }, as)
+    const linked = await link(credential)
+    expect(await linked.json()).toMatchObject({ id, password: true, google: true })
+    expect(((await (await google(credential)).json()) as { id: string }).id).toBe(id)
+    expect((await auth('login', { email: 'both@example.com', password: PASSWORD })).status).toBe(200)
+
+    // 다른 계정에 이어진 구글 계정은 또 잇지 못한다.
+    const other = await signup('third@example.com')
+    expect((await link(credential, other.token)).status).toBe(409)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('구글로만 가입한 계정은 구글로 확인하고 탈퇴한다', async () => {
+  const sign = await fakeGoogle()
+  try {
+    const { token, id } = (await (await google(await sign({ sub: 'g-4', email: 'leave-google@example.com' }))).json()) as {
+      token: string
+      id: string
+    }
+    const remove = (body: object) => call('auth/delete', { method: 'POST', body: JSON.stringify(body) }, token)
+    expect((await remove({ password: PASSWORD })).status).toBe(403)
+    expect((await remove({ credential: await sign({ sub: 'g-other', email: 'x@example.com' }) })).status).toBe(403)
+    expect((await remove({ credential: await sign({ sub: 'g-4', email: 'leave-google@example.com' }) })).status).toBe(204)
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM users WHERE id = ?1').bind(id).first('n')).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
