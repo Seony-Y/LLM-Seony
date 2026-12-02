@@ -70,6 +70,8 @@ class LocalLlmPlugin : Plugin() {
                 .put("downloading", download?.isActive == true)
                 .put("received", if (download?.isActive == true) received else partFile().length())
                 .put("total", MODEL_BYTES)
+                // 예전 앱에 들어 있던 모델이 남아 있으면 받는 모델과 크기가 다르다.
+                .put("size", modelFile().length())
                 .put("metered", connectivity.isActiveNetworkMetered)
         )
     }

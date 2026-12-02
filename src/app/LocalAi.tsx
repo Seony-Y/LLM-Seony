@@ -39,7 +39,7 @@ export function LocalAi({ onChange }: LocalAiProps) {
     setStatus({ ...current, downloading: true })
     try {
       await downloadLocalAi((received) => setStatus((before) => before && { ...before, received }))
-      setStatus((before) => before && { ...before, available: true, removable: true, downloading: false })
+      setStatus(await localAiStatus())
       onChange(true)
       setMessage('폰 AI를 받았어요. 인터넷이 끊겨도 대화에서 "폰 AI에게 물어보기"를 쓸 수 있어요.')
     } catch (cause) {
@@ -65,7 +65,7 @@ export function LocalAi({ onChange }: LocalAiProps) {
         <>
           <p>받아 뒀어요. 인터넷이 끊겨도 대화에서 "폰 AI에게 물어보기"로 물어볼 수 있어요.</p>
           <button type="button" onClick={() => setAsking('delete')}>
-            폰 AI 지우기 ({total}GB 비우기)
+            폰 AI 지우기 ({gigabytes(status.size)}GB 비우기)
           </button>
         </>
       ) : status.downloading ? (
@@ -105,7 +105,7 @@ export function LocalAi({ onChange }: LocalAiProps) {
       {asking === 'delete' && (
         <ConfirmModal
           title="폰 AI를 지울까요?"
-          body={`${total}GB를 비워요. 다시 쓰려면 또 내려받아야 해요.`}
+          body={`${gigabytes(status.size)}GB를 비워요. 다시 쓰려면 또 내려받아야 해요.`}
           confirmLabel="지우기"
           onCancel={() => setAsking(null)}
           onConfirm={() => void remove()}

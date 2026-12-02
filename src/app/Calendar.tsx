@@ -141,7 +141,7 @@ export function Calendar({ records, now, onEdit, onAdd, onClose }: CalendarProps
         {formatDiaryDate(day)}
         {day >= today && (
           <button type="button" onClick={() => onAdd(day)}>
-            이날 일정 추가
+            일정 추가
           </button>
         )}
       </h3>
