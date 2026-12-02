@@ -70,12 +70,27 @@ export function ConfirmCard({ draft, onConfirm, onCancel }: ConfirmCardProps) {
         onChange={(event) => setText(event.target.value)}
       />
       {type === 'event' && (
-        <input
-          aria-label="날짜와 시간"
-          type="datetime-local"
-          value={startsAt}
-          onChange={(event) => setStartsAt(event.target.value)}
-        />
+        <>
+          <input
+            aria-label="날짜와 시간"
+            type="datetime-local"
+            value={startsAt}
+            onChange={(event) => setStartsAt(event.target.value)}
+          />
+          <div className="kinds" role="group" aria-label="오전 오후">
+            {(['오전', '오후'] as const).map((half) => (
+              <button
+                key={half}
+                type="button"
+                aria-pressed={halfOf(startsAt) === half}
+                onClick={() => setStartsAt(withHalf(startsAt, half))}
+              >
+                {half}
+              </button>
+            ))}
+            {draft.type === 'event' && draft.guessedHalf && <small>오전·오후를 확인해 주세요.</small>}
+          </div>
+        </>
       )}
       {type === 'todo' && (
         <input
@@ -150,4 +165,17 @@ function build(
 
 function toInputValue(date: Date) {
   return `${localDate(date)}T${formatInputTime(date)}`
+}
+
+/** "YYYY-MM-DDTHH:mm"의 오전, 오후. */
+function halfOf(value: string) {
+  return Number(value.slice(11, 13)) < 12 ? '오전' : '오후'
+}
+
+/** 같은 날 같은 시각으로 두고 오전, 오후만 바꾼다. */
+function withHalf(value: string, half: '오전' | '오후') {
+  const hour = Number(value.slice(11, 13))
+  if (Number.isNaN(hour) || halfOf(value) === half) return value
+  const next = half === '오후' ? hour + 12 : hour - 12
+  return `${value.slice(0, 11)}${String(next).padStart(2, '0')}${value.slice(13)}`
 }

@@ -5,7 +5,8 @@ import type { Repeat } from '../records/types'
 import { localDate } from './speech'
 
 export type ParsedInput =
-  | { type: 'event'; title: string; startsAt: Date; repeat?: Repeat }
+  /** guessedHalf는 오전, 오후를 말하지 않아 앱이 짐작한 것. 넣기 전에 확인하게 한다. */
+  | { type: 'event'; title: string; startsAt: Date; repeat?: Repeat; guessedHalf?: true }
   | { type: 'todo'; title: string; dueDate?: string; repeat?: Repeat }
   /** explicit은 기억해 달라고 시킨 것. */
   | { type: 'note'; body: string; explicit?: true }
@@ -189,6 +190,8 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
   const [matched, period, hourText, half, minuteText, clockMinute] = time
   let hour = Number(hourText)
   const minute = half ? 30 : Number(minuteText ?? clockMinute ?? 0)
+  // "13시"처럼 24시로 말한 것은 짐작할 것이 없다.
+  const guessedHalf = !period && hour >= 1 && hour <= 12 ? ({ guessedHalf: true } as const) : {}
   if (hour > 23 || minute > 59) return null
   if (/오후|저녁/.test(period) && hour < 12) hour += 12
   else if (period === '밤') hour = hour === 12 ? 0 : hour >= 5 && hour < 12 ? hour + 12 : hour
@@ -218,7 +221,7 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
   startsAt.setHours(hour, minute, 0, 0)
 
   // 반복 일정은 지금 몇 시에 말했는지와 상관없이 말한 시각을 지킨다.
-  if (repeating) return { type: 'event', title: toTitle(rest), startsAt }
+  if (repeating) return { type: 'event', title: toTitle(rest), startsAt, ...guessedHalf }
 
   // "8시"가 지났으면 같은 날 저녁 8시로 본다.
   const evening = new Date(startsAt)
@@ -234,7 +237,7 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
   // "오늘 8시"를 밤에 말했거나 "이번 주 월요일"이 지났으면 앞으로의 일정이 아니다. 알림도 울릴 수 없다.
   if (startsAt <= now) return null
 
-  return { type: 'event', title: toTitle(rest), startsAt }
+  return { type: 'event', title: toTitle(rest), startsAt, ...guessedHalf }
 }
 
 function toTitle(rest: string) {

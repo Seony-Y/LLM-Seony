@@ -84,6 +84,7 @@ test('공유받은 글은 명령이나 질문으로 보지 않는다', () => {
   expect(parseShared('내일 3시에\n강남역에서 볼까?', now)).toEqual({
     type: 'event',
     title: '강남역에서 볼까',
+    guessedHalf: true,
     startsAt: new Date(2026, 10, 25, 15),
   })
   expect(parseShared('엄마한테 전화해줘', now).type).toBe('note')
