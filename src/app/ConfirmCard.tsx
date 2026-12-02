@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { localDate } from '../features/assistant/speech'
 import type { ParsedInput } from '../features/assistant/parseInput'
-import { REPEAT_LABEL, repeatOf } from '../features/records/repeat'
+import { nextDate, REPEAT_LABEL, repeatOf } from '../features/records/repeat'
 import type { Repeat } from '../features/records/types'
 import { formatInputTime, nextHour } from './dates'
 
@@ -36,7 +36,10 @@ export function ConfirmCard({ draft, onConfirm, onCancel }: ConfirmCardProps) {
     const value = text.trim()
     const emptyAllowed = draft.type === 'message' && draft.channel === 'sms'
     if (!value && !emptyAllowed) return setError('내용을 적어주세요.')
-    const date = new Date(startsAt)
+    let date = new Date(startsAt)
+    // 반복 일정은 오늘 차례가 지났으면 다음 차례부터 넣는다. "매일 6시"를 오후에 오전으로 바꾼 경우다.
+    const repeat = type === 'event' && !Number.isNaN(date.getTime()) ? repeatOf(every, date) : undefined
+    if (repeat) while (date <= new Date()) date = nextDate(repeat, date)
     if (type === 'event' && !(date > new Date())) return setError('앞으로 올 시간을 골라주세요.')
     if (type === 'todo' && !dueDate) return setError('날짜를 골라주세요.')
 
