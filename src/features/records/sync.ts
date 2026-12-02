@@ -21,6 +21,11 @@ export interface RemoteRecords {
 
 const PUSH_ROWS = 100
 /**
+ * 한 번에 올리는 양. 서버는 글자 수 100만, D1은 바인딩 하나에 2MB까지 받는데 한글은 UTF-8로 3바이트라,
+ * 행 수만으로 나누면 긴 일기나 대화가 모인 묶음이 한도를 넘어 같은 묶음에서 계속 실패한다.
+ */
+const PUSH_BYTES = 400_000
+/**
  * 로그아웃한 기기의 serverId. 로그아웃한 뒤 늦게 도착한 대화 답이나 동기화가 기록을 남겨도
  * 다음 로그인 때 "계정 없이 쓰던 기록"으로 보지 않고 지워, 다른 계정으로 올라가지 않게 한다.
  */
@@ -71,8 +76,7 @@ export async function syncRecords(remote: RemoteRecords, userId: string): Promis
   }
 
   const pending = await db.getAllFromIndex('records', 'dirty', 1)
-  for (let start = 0; start < pending.length; start += PUSH_ROWS) {
-    const batch = pending.slice(start, start + PUSH_ROWS)
+  for (const batch of batches(pending)) {
     const rejected = await remote.push(
       batch.map((record) => ({
         id: record.id,
@@ -128,4 +132,24 @@ function fromRow(row: RemoteRow): AssistantRecord {
     deletedAt: row.deleted_at,
     dirty: 0,
   } as AssistantRecord
+}
+
+/** 행 수와 바이트 수 둘 다 한도 안에 들도록 나눈다. */
+function batches(records: AssistantRecord[]): AssistantRecord[][] {
+  const encoder = new TextEncoder()
+  const result: AssistantRecord[][] = []
+  let current: AssistantRecord[] = []
+  let bytes = 0
+  for (const record of records) {
+    const size = encoder.encode(JSON.stringify(record)).length
+    if (current.length && (current.length >= PUSH_ROWS || bytes + size > PUSH_BYTES)) {
+      result.push(current)
+      current = []
+      bytes = 0
+    }
+    current.push(record)
+    bytes += size
+  }
+  if (current.length) result.push(current)
+  return result
 }

@@ -240,3 +240,21 @@ test('시계가 늦은 기기의 수정을 서버가 받아들이지 않으면 �
   await syncRecords(remote, 'me')
   expect(await only()).toMatchObject({ dirty: 0, data: { title: '다른 기기의 빨래' } })
 })
+
+test('긴 한글 기록이 많아도 서버 한도를 넘지 않게 나눠 올린다', async () => {
+  const { remote, rows } = fakeServer()
+  const sizes: number[] = []
+  const counting: RemoteRecords = {
+    async push(incoming) {
+      sizes.push(new TextEncoder().encode(JSON.stringify(incoming)).length)
+      return remote.push(incoming)
+    },
+    pull: remote.pull,
+  }
+  const long = '가'.repeat(10_000)
+  for (let index = 0; index < 100; index += 1) await saveRecord('note', { body: long }, `n${index}`)
+  await syncRecords(counting, 'me')
+  expect(rows.size).toBe(100)
+  expect(sizes.length).toBeGreaterThan(1)
+  expect(Math.max(...sizes)).toBeLessThan(1_000_000)
+})
