@@ -26,6 +26,7 @@ import {
 } from '../features/notify/notifications'
 import { toggleTodo } from '../features/records/todoStore'
 import {
+  currentPosition,
   getTodayWeather,
   hasWeatherPermission,
   requestWeatherPermission,
@@ -33,7 +34,8 @@ import {
 } from '../features/online/weather'
 import { findTravel } from '../features/online/travel'
 import { GIFTS, shownGifts } from '../features/bond/bond'
-import type { Travel } from '../features/records/serverRecords'
+import { searchPlaces, type Travel } from '../features/records/serverRecords'
+import { nearbyQuery, nearbyText } from '../features/assistant/nearby'
 import { saveRecord } from '../features/records/recordStore'
 import type { AssistantRecord } from '../features/records/types'
 import { clearTalk, removeTurn, saveTurn } from '../features/records/talkStore'
@@ -408,6 +410,9 @@ function Home({ records, sync, updateStatus }: HomeProps) {
       return
     }
 
+    const nearby = parsed.type === 'question' || parsed.type === 'note' ? nearbyQuery(input) : null
+    if (nearby && sync.connected) return findNearby(input, nearby)
+
     const known = parsed.type === 'question' ? answer(input, source) : chat(input, state)
     if (!known.direct && sync.connected) return converse(input, known, source, parsed)
 
@@ -426,6 +431,28 @@ function Home({ records, sync, updateStatus }: HomeProps) {
       settle(exchange, { reply })
     } else {
       settle(exchange)
+    }
+  }
+
+  /** 근처 가게는 AI가 지어내지 않도록 지금 자리에서 지도로 찾는다. */
+  async function findNearby(input: string, query: string) {
+    const exchange = addExchange({ question: input, reply: '근처를 찾고 있어요…' })
+    setThinking(true)
+    setLine({ title: '잠깐만요.', body: '근처를 찾아볼게요.' })
+    try {
+      // 위치를 이미 허용했으면 다시 묻지 않는다.
+      if (!(await hasWeatherPermission())) await requestWeatherPermission()
+      const { coords } = await currentPosition()
+      const near = { latitude: coords.latitude, longitude: coords.longitude }
+      const found = await searchPlaces(sync.accessKey, query, near, true)
+      settle(exchange, { reply: nearbyText(query, found, near) })
+      setLine(found.length ? { title: '찾아봤어요.', body: '아래에 적어뒀어요.' } : { title: '못 찾았어요.', body: '다른 말로 물어봐 주세요.' })
+      setHops((count) => count + 1)
+    } catch (error) {
+      settle(exchange, { reply: error instanceof Error ? error.message : '근처를 찾지 못했어요.' })
+      setLine({ title: '못 찾았어요.', body: '아래에 이유를 적어뒀어요.' })
+    } finally {
+      setThinking(false)
     }
   }
 

@@ -346,6 +346,10 @@ test('장소 후보를 주고, 고른 좌표가 있으면 다시 찾지 않고 �
     expect((await post('places', { query: ' ' })).status).toBe(400)
 
     asked.length = 0
+    await post('places', { query: '그릭요거트', near: { latitude: 37.4, longitude: 127 }, around: true })
+    expect(asked[0]).toContain('radius=3000&sort=distance')
+
+    asked.length = 0
     const from = { latitude: 37.4, longitude: 127 }
     const chosen = await post('travel', { from, to: '스타벅스 강남역점', at: { latitude: 37.5, longitude: 127.03 } })
     expect(await chosen.json()).toEqual({ place: '스타벅스 강남역점', minutes: 10 })

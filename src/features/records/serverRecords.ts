@@ -150,8 +150,14 @@ export async function postTravel(accessKey: string, from: Coords, to: string, at
 }
 
 /** near가 있으면 가까운 곳부터. */
-export async function searchPlaces(accessKey: string, query: string, near?: Coords): Promise<PlaceOption[]> {
-  return readJson<PlaceOption[]>(await call(accessKey, 'places', { query, near }))
+/** around면 near 둘레 3km 안에서 가까운 순으로 찾는다. */
+export async function searchPlaces(
+  accessKey: string,
+  query: string,
+  near?: Coords,
+  around = false,
+): Promise<PlaceOption[]> {
+  return readJson<PlaceOption[]>(await call(accessKey, 'places', { query, near, around }))
 }
 
 /** precise는 매번 같은 답이 필요할 때. */
