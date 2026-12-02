@@ -110,9 +110,18 @@ export function Conversation({
                   {exchange.places.map((place) => (
                     <li key={place.mapUrl}>
                       <a href={place.mapUrl} target="_blank" rel="noreferrer">
-                        <strong>{place.name}</strong>
+                        <span className="place-name">
+                          <strong>{place.name}</strong>
+                          <span className="away">{place.away}</span>
+                        </span>
+                        {/* "32-7"이나 "33길 20"이 줄 끝에서 갈라지지 않게 띄어쓰기에서만 줄을 바꾼다. */}
                         <small>
-                          {place.away} · {place.address}
+                          {place.address.split(' ').map((word, index) => (
+                            <span key={index}>
+                              {index > 0 && ' '}
+                              <span className="word">{word}</span>
+                            </span>
+                          ))}
                         </small>
                       </a>
                       <a
