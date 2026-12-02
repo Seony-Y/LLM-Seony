@@ -110,13 +110,21 @@ class LocalLlmPlugin : Plugin() {
         call.resolve()
     }
 
-    /** 내려받은 모델을 지워 공간을 비운다. 이미 올린 모델은 앱을 다시 켤 때까지 남는다. */
+    /** 내려받은 모델을 지워 공간을 비운다. 올려 둔 모델도 내려 메모리와 파일 공간을 바로 돌려받는다. */
     @PluginMethod
     fun deleteModel(call: PluginCall) {
         download?.cancel()
-        modelFile().delete()
-        partFile().delete()
-        call.resolve()
+        scope.launch(Dispatchers.IO) {
+            chatLock.withLock {
+                if (::engine.isInitialized && engine.state.value is InferenceEngine.State.ModelReady) {
+                    runCatching { engine.cleanUp() }
+                }
+                synchronized(this@LocalLlmPlugin) { ready = null }
+                modelFile().delete()
+                partFile().delete()
+            }
+            call.resolve()
+        }
     }
 
     @PluginMethod
@@ -135,6 +143,8 @@ class LocalLlmPlugin : Plugin() {
                 }
                 if (text.isEmpty()) error("폰 AI가 대답을 만들지 못했어요. 다시 물어봐 주세요.")
                 call.resolve(JSObject().put("text", text))
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 call.reject(error.message ?: "폰 AI가 대답하지 못했어요.", error)
             }
@@ -171,6 +181,7 @@ class LocalLlmPlugin : Plugin() {
         if (part.length() > MODEL_BYTES) part.delete()
         received = part.length()
         if (received < MODEL_BYTES) fetchPart(part)
+        else notifyListeners("downloadProgress", JSObject().put("received", received).put("total", MODEL_BYTES))
         // 받은 파일이 그 모델이 맞는지 본다. 틀리면 이어 받을 수도 없으니 지운다.
         if (part.length() != MODEL_BYTES || sha256(part) != MODEL_SHA256) {
             part.delete()
@@ -234,17 +245,19 @@ class LocalLlmPlugin : Plugin() {
         error("폰 AI를 받을 주소를 찾지 못했어요.")
     }
 
-    private fun sha256(file: File): String {
+    /** 1GB가 넘어 몇 초 걸리므로 멈추기를 누르면 바로 멈춘다. */
+    private suspend fun sha256(file: File): String = withContext(Dispatchers.IO) {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered(1024 * 1024).use { input ->
             val buffer = ByteArray(1024 * 1024)
             while (true) {
+                ensureActive()
                 val read = input.read(buffer)
                 if (read < 0) break
                 digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun gigabytes(bytes: Long) = "%.1f".format(bytes / 1_000_000_000.0)
