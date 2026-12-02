@@ -35,7 +35,7 @@ import {
 import { findTravel } from '../features/online/travel'
 import { GIFTS, shownGifts } from '../features/bond/bond'
 import { searchPlaces, type Travel } from '../features/records/serverRecords'
-import { nearbyQuery, nearbyText } from '../features/assistant/nearby'
+import { nearbyPlaces, nearbyQuery, nearbyRecord, nearbyText } from '../features/assistant/nearby'
 import { saveRecord } from '../features/records/recordStore'
 import type { AssistantRecord } from '../features/records/types'
 import { clearTalk, removeTurn, saveTurn } from '../features/records/talkStore'
@@ -444,9 +444,9 @@ function Home({ records, sync, updateStatus }: HomeProps) {
       if (!(await hasWeatherPermission())) await requestWeatherPermission()
       const { coords } = await currentPosition()
       const near = { latitude: coords.latitude, longitude: coords.longitude }
-      const found = await searchPlaces(sync.accessKey, query, near, true)
-      settle(exchange, { reply: nearbyText(query, found, near) })
-      setLine(found.length ? { title: '찾아봤어요.', body: '아래에 적어뒀어요.' } : { title: '못 찾았어요.', body: '다른 말로 물어봐 주세요.' })
+      const places = nearbyPlaces(await searchPlaces(sync.accessKey, query, near, true), near)
+      settle(exchange, { reply: nearbyText(query, places), places })
+      setLine(places.length ? { title: '찾아봤어요.', body: '아래에 적어뒀어요.' } : { title: '못 찾았어요.', body: '다른 말로 물어봐 주세요.' })
       setHops((count) => count + 1)
     } catch (error) {
       settle(exchange, { reply: error instanceof Error ? error.message : '근처를 찾지 못했어요.' })
@@ -506,8 +506,12 @@ function Home({ records, sync, updateStatus }: HomeProps) {
   function settle(exchange: Exchange, change: Partial<Exchange> = {}) {
     if (removed.current.has(exchange.id)) return
     updateExchange(exchange, change)
-    const { id, at, question, reply, items = [] } = { ...exchange, ...change }
-    const text = [reply, ...items.map((item) => `· ${item.text}`)].join('\n')
+    const { id, at, question, reply, items = [], places = [] } = { ...exchange, ...change }
+    const text = [
+      reply,
+      ...items.map((item) => `· ${item.text}`),
+      ...places.map((place) => `· ${nearbyRecord(place)}`),
+    ].join('\n')
     void saveTurn({ id, at, question, reply: text }).catch(console.error)
   }
 

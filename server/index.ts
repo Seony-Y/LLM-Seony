@@ -571,6 +571,7 @@ async function kakao<T>(env: Env, url: string): Promise<T> {
 
 interface KakaoPlace {
   place_name: string
+  place_url?: string
   road_address_name: string
   address_name: string
   x: string
@@ -597,6 +598,8 @@ async function searchPlaces(env: Env, query: string, near: Coords | null, size: 
     address: found.road_address_name || found.address_name,
     latitude: Number(found.y),
     longitude: Number(found.x),
+    // 카카오맵의 가게 페이지. 리뷰와 영업시간, 길찾기를 거기서 본다.
+    ...(found.place_url?.startsWith('http') ? { url: found.place_url.replace(/^http:/, 'https:') } : {}),
   }))
 }
 

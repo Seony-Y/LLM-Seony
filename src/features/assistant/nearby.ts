@@ -1,7 +1,19 @@
-import type { PlaceOption } from '../records/serverRecords'
+import type { Coords, PlaceOption } from '../records/serverRecords'
 
 const AROUND = /근처|주변|가까운|가까이|동네/
 const LOOKING = /곳|가게|매장|어디|파는|있(?:어|나|을까|는지|니)|찾아|알려|추천|맛집|카페|식당|약국|병원|편의점|마트/
+
+/** 대화에 카드로 보여줄 근처 가게. */
+export interface NearbyPlace {
+  name: string
+  address: string
+  /** 지금 자리에서 직선거리를 읽기 좋게 적은 것. */
+  away: string
+  /** 누르면 열 카카오맵 가게 페이지. */
+  mapUrl: string
+  /** 지금 자리에서 가는 길. */
+  routeUrl: string
+}
 
 /** "근처에 그릭요거트 파는 곳 있어?"처럼 근처 가게를 찾는 말이면 찾을 낱말. 아니면 null. */
 export function nearbyQuery(text: string): string | null {
@@ -19,18 +31,38 @@ export function nearbyQuery(text: string): string | null {
   return query || null
 }
 
-/** 가까운 순으로 이름, 거리, 주소를 한 줄씩 적는다. */
-export function nearbyText(query: string, places: PlaceOption[], from: { latitude: number; longitude: number }): string {
-  if (!places.length) return `근처 3km 안에서는 "${query}"를 찾지 못했어요. 다른 말로 물어봐 주세요.`
-  const lines = places.map((place) => {
-    const away = distance(from, place)
-    return `· ${place.name} · ${away < 1000 ? `${Math.round(away / 10) * 10}m` : `${(away / 1000).toFixed(1)}km`}\n  ${place.address}`
-  })
-  return [`"${query}"로 근처를 찾아봤어요. 가까운 순이에요.`, ...lines].join('\n')
+/** 찾은 가게를 가까운 순으로 카드에 담는다. */
+export function nearbyPlaces(places: PlaceOption[], from: Coords): NearbyPlace[] {
+  return places
+    .map((place) => ({ place, meters: distance(from, place) }))
+    .sort((left, right) => left.meters - right.meters)
+    .map(({ place, meters }) => {
+      // 이름에 쉼표가 있으면 카카오맵 링크의 칸이 어긋난다.
+      const spot = `${encodeURIComponent(place.name.replace(/,/g, ' '))},${place.latitude},${place.longitude}`
+      return {
+        name: place.name,
+        address: place.address,
+        away: meters < 1000 ? `${Math.round(meters / 10) * 10}m` : `${(meters / 1000).toFixed(1)}km`,
+        mapUrl: place.url ?? `https://map.kakao.com/link/map/${spot}`,
+        routeUrl: `https://map.kakao.com/link/to/${spot}`,
+      }
+    })
+}
+
+/** 카드 위에 붙이는 말. */
+export function nearbyText(query: string, places: NearbyPlace[]): string {
+  return places.length
+    ? `"${query}"로 근처를 찾아봤어요. 가까운 순이에요. 누르면 카카오맵에서 열려요.`
+    : `근처 3km 안에서는 "${query}"를 찾지 못했어요. 다른 말로 물어봐 주세요.`
+}
+
+/** 대화 기록에 남길 글. 다시 열면 카드 대신 이 글로 보인다. */
+export function nearbyRecord(place: NearbyPlace): string {
+  return `${place.name} · ${place.away} · ${place.address}`
 }
 
 /** 두 좌표 사이의 직선거리(m). */
-function distance(from: { latitude: number; longitude: number }, to: { latitude: number; longitude: number }) {
+function distance(from: Coords, to: Coords) {
   const radians = (degrees: number) => (degrees * Math.PI) / 180
   const a =
     Math.sin(radians(to.latitude - from.latitude) / 2) ** 2 +

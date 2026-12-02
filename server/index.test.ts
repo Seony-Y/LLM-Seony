@@ -330,7 +330,14 @@ test('장소 후보를 주고, 고른 좌표가 있으면 다시 찾지 않고 �
     if (url.includes('dapi.kakao.com')) {
       return Response.json({
         documents: [
-          { place_name: '스타벅스 강남역점', road_address_name: '서울 강남구 강남대로 390', address_name: '', x: '127.03', y: '37.5' },
+          {
+            place_name: '스타벅스 강남역점',
+            place_url: 'http://place.map.kakao.com/123',
+            road_address_name: '서울 강남구 강남대로 390',
+            address_name: '',
+            x: '127.03',
+            y: '37.5',
+          },
         ],
       })
     }
@@ -340,7 +347,13 @@ test('장소 후보를 주고, 고른 좌표가 있으면 다시 찾지 않고 �
   const post = (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) }, TOKEN, current)
   try {
     expect(await (await post('places', { query: '스타벅스', near: { latitude: 37.4, longitude: 127 } })).json()).toEqual([
-      { name: '스타벅스 강남역점', address: '서울 강남구 강남대로 390', latitude: 37.5, longitude: 127.03 },
+      {
+        name: '스타벅스 강남역점',
+        address: '서울 강남구 강남대로 390',
+        latitude: 37.5,
+        longitude: 127.03,
+        url: 'https://place.map.kakao.com/123',
+      },
     ])
     expect(asked[0]).toContain('x=127&y=37.4')
     expect((await post('places', { query: ' ' })).status).toBe(400)
