@@ -84,3 +84,16 @@ test('묻는 날의 날씨를 답한다', () => {
   expect(said('주말 날씨 어때?')).toMatch(/^· 11월 28일/)
   expect(said('어제 날씨 어땠지?')).toContain('지난 날씨는 몰라요')
 })
+
+test('말한 날이나 주의 일기를 보여주고, 날을 말하지 않으면 가장 최근 것을 보여준다', () => {
+  const diary = (date: string) =>
+    ({ ...base, id: date, kind: 'diary', data: { date, body: `${date}의 일기` } }) as AssistantRecord<'diary'>
+  // now는 2026-11-24 화요일. 최근 것부터.
+  const diaries = ['2026-11-23', '2026-11-20', '2026-11-17'].map(diary)
+  const ask = (text: string) => answer(text, { ...source, diaries }).text
+  expect(ask('일기 보여줘')).toBe('2026-11-23\n2026-11-23의 일기')
+  expect(ask('어제 일기 보여줘')).toContain('2026-11-23의 일기')
+  expect(ask('11월 20일 일기 뭐라고 썼어?')).toBe('2026-11-20\n2026-11-20의 일기')
+  expect(ask('지난주 일기 보여줘')).toBe('2026-11-17\n2026-11-17의 일기\n\n2026-11-20\n2026-11-20의 일기')
+  expect(answer('그제 일기 보여줘', { ...source, diaries }).title).toBe('그날은 없어요.')
+})
