@@ -7,6 +7,31 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Leaf</title>
+    <script>
+      // 배포 직후에는 예전 페이지가 이미 지워진 화면 파일을 찾아 빈 화면이 될 수 있다. 그러면 잠시 뒤 다시 연다.
+      addEventListener(
+        'error',
+        function (event) {
+          if (!(event.target instanceof HTMLScriptElement)) return
+          var key = 'reload-after-deploy'
+          var tries = []
+          try {
+            tries = JSON.parse(sessionStorage.getItem(key) || '[]').filter(function (at) {
+              return Date.now() - at < 60000
+            })
+            if (tries.length >= 3) return
+            sessionStorage.setItem(key, JSON.stringify(tries.concat(Date.now())))
+          } catch (error) {
+            if (location.hash === '#reloaded') return
+            location.hash = 'reloaded'
+          }
+          setTimeout(function () {
+            location.reload()
+          }, 1500)
+        },
+        true,
+      )
+    </script>
   </head>
   <body>
     <div id="root"></div>
