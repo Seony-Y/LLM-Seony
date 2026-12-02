@@ -151,3 +151,12 @@ test('하던 말이 섞인 제목', () => {
   expect(['치과 가야 하는데 걱정돼', '빨래 꺼내야 돼'].every(isSpoken)).toBe(true)
   expect(['치과', '주간 회의', '영양제 먹기', '민수와 저녁', '병원 예약'].some(isSpoken)).toBe(false)
 })
+
+test.each(['10분 뒤에 엄마한테 전화해줘', '2시에 팀장님께 카톡 보내줘'])('%s는 지금 거는 말이 아니라 그때 알려줄 일정이다', (input) => {
+  const parsed = parseInput(input, now)
+  expect(parsed.type).toBe('event')
+})
+
+test('때를 말하지 않으면 바로 건다', () => {
+  expect(parseInput('엄마한테 전화해줘', now)).toEqual({ type: 'call', recipient: '엄마' })
+})

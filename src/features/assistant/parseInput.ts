@@ -83,7 +83,7 @@ function parseOnce(input: string, now: Date, repeating = false): ParsedInput {
   const message = text.match(
     /^(.+?)(?:한테|에게|께)\s*(?:(.+?)\s*)??(문자|메시지|메세지|카카오톡|카톡|톡)(?:를|을)?\s*(?:좀\s*)?(?:(?:보내|써|작성해|해)\s*(?:줘|줄래)?)?\??$/,
   )
-  if (message) {
+  if (message && !WHEN.test(message[1])) {
     return {
       type: 'message',
       channel: message[3].endsWith('톡') ? 'kakao' : 'sms',
@@ -95,7 +95,8 @@ function parseOnce(input: string, now: Date, repeating = false): ParsedInput {
   const call = text.match(
     /^(.+?)(?:한테|에게|께)?\s*전화(?:를)?\s*(?:좀\s*)?(?:걸어|해)\s*(?:줘|줄래)\??$/,
   )
-  if (call) return { type: 'call', recipient: call[1].trim() }
+  // "10분 뒤에 엄마한테 전화해줘"는 지금 거는 것이 아니라 그때 알려 달라는 말이라 일정으로 읽는다.
+  if (call && !WHEN.test(call[1])) return { type: 'call', recipient: call[1].trim() }
 
   const remember = text.match(REMEMBER)
   if (remember) return { type: 'note', body: remember[1].trim(), explicit: true }
@@ -113,6 +114,9 @@ function parseOnce(input: string, now: Date, repeating = false): ParsedInput {
   }
   return { type: 'note', body: text }
 }
+
+/** 받는 사람 자리에 때를 말한 것. 그러면 지금 보내거나 거는 말이 아니다. */
+const WHEN = /\d|오늘|내일|모레|글피|이따|나중에|(?:월|화|수|목|금|토|일)요일|(?:뒤|후)에?\s/
 
 /** 앞으로 올 때를 말하면 지난 일로 보지 않는다. "내일 3시로 잡혔어" */
 const FUTURE = /내일|모레|글피|다음\s*(?:주|달)|이따|(?:분|시간)(?:\s*반)?\s*(?:뒤|후)|(?:잡혔|잡았|생겼|정해졌|정했|바뀌었|바꼈|옮겼|됐|되었)/
