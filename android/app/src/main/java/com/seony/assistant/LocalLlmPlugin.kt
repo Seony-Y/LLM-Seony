@@ -159,14 +159,28 @@ class LocalLlmPlugin : Plugin() {
             context.assets.open("models/$MODEL_FILE").use { input ->
                 temporaryFile.outputStream().buffered(1024 * 1024).use(input::copyTo)
             }
-            if (!temporaryFile.renameTo(modelFile)) error("Failed to prepare the local model")
+            if (!temporaryFile.renameTo(modelFile)) error("폰 AI를 준비하지 못했어요.")
         }
         modelFile
     }
 
     private suspend fun fetchModel() = withContext(Dispatchers.IO) {
         val part = partFile()
+        // 다 받고 확인하던 중에 앱이 꺼졌으면 남은 것이 없으니 받지 않고 확인만 한다.
+        // 크기가 넘치면 이어 받을 수 없으니 처음부터 받는다.
+        if (part.length() > MODEL_BYTES) part.delete()
         received = part.length()
+        if (received < MODEL_BYTES) fetchPart(part)
+        // 받은 파일이 그 모델이 맞는지 본다. 틀리면 이어 받을 수도 없으니 지운다.
+        if (part.length() != MODEL_BYTES || sha256(part) != MODEL_SHA256) {
+            part.delete()
+            error("받은 파일이 올바르지 않아요. 다시 내려받아 주세요.")
+        }
+        if (!part.renameTo(modelFile())) error("폰 AI를 준비하지 못했어요.")
+        notifyListeners("downloadProgress", JSObject().put("received", MODEL_BYTES).put("total", MODEL_BYTES))
+    }
+
+    private suspend fun fetchPart(part: File) = withContext(Dispatchers.IO) {
         if (modelsDir().usableSpace < MODEL_BYTES - received + SPARE_BYTES) {
             error("저장 공간이 부족해요. ${gigabytes(MODEL_BYTES - received + SPARE_BYTES)}GB 이상 비워 주세요.")
         }
@@ -174,7 +188,11 @@ class LocalLlmPlugin : Plugin() {
         try {
             // 이어 받기를 받아주지 않으면 처음부터 받는다.
             if (connection.responseCode == HttpURLConnection.HTTP_OK) received = 0
-            else if (connection.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+            else if (connection.responseCode == 416) {
+                // 받아 둔 조각이 서버 파일과 맞지 않는다. 다음에 처음부터 받게 지운다.
+                part.delete()
+                error("받던 파일이 맞지 않아 지웠어요. 다시 내려받아 주세요.")
+            } else if (connection.responseCode != HttpURLConnection.HTTP_PARTIAL) {
                 error("폰 AI를 받지 못했어요. 잠시 뒤에 다시 해 주세요. (${connection.responseCode})")
             }
             FileOutputStream(part, received > 0).buffered(1024 * 1024).use { output ->
@@ -198,13 +216,6 @@ class LocalLlmPlugin : Plugin() {
         } finally {
             connection.disconnect()
         }
-        // 받은 파일이 그 모델이 맞는지 본다. 틀리면 이어 받을 수도 없으니 지운다.
-        if (part.length() != MODEL_BYTES || sha256(part) != MODEL_SHA256) {
-            part.delete()
-            error("받은 파일이 올바르지 않아요. 다시 내려받아 주세요.")
-        }
-        if (!part.renameTo(modelFile())) error("폰 AI를 준비하지 못했어요.")
-        notifyListeners("downloadProgress", JSObject().put("received", MODEL_BYTES).put("total", MODEL_BYTES))
     }
 
     /** 다른 주소로 넘겨줘도 Range를 다시 붙이도록 직접 따라간다. */
