@@ -230,6 +230,8 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
     else if (date) startsAt.setFullYear(startsAt.getFullYear() + 1)
     else if (weekday && !weekday[1]) startsAt.setDate(startsAt.getDate() + 7)
   }
+  // "오늘 8시"를 밤에 말했거나 "이번 주 월요일"이 지났으면 앞으로의 일정이 아니다. 알림도 울릴 수 없다.
+  if (startsAt <= now) return null
 
   return { type: 'event', title: toTitle(rest), startsAt }
 }

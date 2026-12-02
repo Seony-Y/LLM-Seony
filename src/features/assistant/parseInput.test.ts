@@ -171,3 +171,10 @@ test('자정을 넘긴 새벽에 말한 "밤 3시"는 오늘 새벽 3시다', ()
   if (evening.type !== 'event') throw new Error(evening.type)
   expect(`${localDate(evening.startsAt)} ${evening.startsAt.getHours()}`).toBe('2026-11-25 3')
 })
+
+test.each([
+  ['오늘 8시 운동', new Date(2026, 10, 24, 21, 0)],
+  ['이번 주 월요일 3시 회식', new Date(2026, 10, 25, 10, 0)],
+])('이미 지난 "%s"는 일정으로 넣지 않는다', (input, at) => {
+  expect(parseInput(input, at).type).not.toBe('event')
+})
