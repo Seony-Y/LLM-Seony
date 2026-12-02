@@ -59,9 +59,11 @@ export function useSync(pending: number) {
   const expire = useCallback(async () => {
     const db = await database
     const ended = String((await db.get('meta', 'email')) ?? '')
-    await db.put('meta', ended, 'expiredEmail')
     await db.delete('meta', 'accessKey')
     await db.delete('meta', 'email')
+    // 로그아웃한 뒤 늦게 끝난 요청이 401을 받은 것이면 남길 계정이 없다.
+    if (!ended) return
+    await db.put('meta', ended, 'expiredEmail')
     setExpired({ email: ended, unsent: await countUnsent() })
     setAccessKey('')
     setEmail('')

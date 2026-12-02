@@ -271,7 +271,13 @@ function Account({ sync, attempt }: AccountProps) {
           </>
         )}
         {canLinkGoogle && (
-          <button type="button" onClick={() => setAsking(asking === 'google' ? null : 'google')}>
+          <button
+            type="button"
+            onClick={() => {
+              setLinkPassword('')
+              setAsking(asking === 'google' ? null : 'google')
+            }}
+          >
             구글 계정 연결
           </button>
         )}
@@ -290,16 +296,20 @@ function Account({ sync, attempt }: AccountProps) {
             value={linkPassword}
             onChange={(event) => setLinkPassword(event.target.value)}
           />
-          <GoogleButton
-            label="구글 계정 연결"
-            onCredential={async (credential) => {
-              if (!linkPassword) throw new Error('지금 비밀번호를 먼저 적어 주세요.')
-              await sync.linkGoogle(credential, linkPassword)
-              setLinkPassword('')
-              setAsking(null)
-              void attempt(async () => '구글 계정을 연결했어요.')
-            }}
-          />
+          {/* 구글 창을 다 거친 뒤에 비밀번호가 비었다고 하지 않도록, 적은 뒤에 버튼을 보인다. */}
+          {linkPassword.length < 8 ? (
+            <p>비밀번호를 적으면 구글 연결 버튼이 나와요.</p>
+          ) : (
+            <GoogleButton
+              label="구글 계정 연결"
+              onCredential={async (credential) => {
+                await sync.linkGoogle(credential, linkPassword)
+                setLinkPassword('')
+                setAsking(null)
+                void attempt(async () => '구글 계정을 연결했어요.')
+              }}
+            />
+          )}
         </div>
       )}
       {asking === 'delete' && !hasPassword && (

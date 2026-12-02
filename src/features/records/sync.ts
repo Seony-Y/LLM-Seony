@@ -105,6 +105,11 @@ export async function syncRecords(remote: RemoteRecords, userId: string): Promis
     const rows = await remote.pull(cursor)
     if (rows.length === 0) break
     const transaction = db.transaction(['records', 'meta'], 'readwrite')
+    // 내려받는 사이 로그아웃하고 다른 계정으로 들어왔다면 앞 계정의 기록을 쓰지 않는다.
+    if ((await transaction.objectStore('meta').get('serverId')) !== userId) {
+      transaction.abort()
+      throw new Error('로그인한 계정이 바뀌어 동기화를 멈췄어요.')
+    }
     for (const row of rows) {
       const local = await transaction.objectStore('records').get(row.id)
       const keepLocal =

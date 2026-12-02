@@ -97,6 +97,8 @@ export default {
       }
       // 같은 이메일로 가입이나 연결이 동시에 들어오면 확인과 저장 사이에서 겹친다.
       if (String(error).includes('UNIQUE constraint failed')) {
+        // 다른 곳의 버그가 이 안내 뒤에 숨지 않도록 로그는 남긴다.
+        console.error(error)
         return withCors(request, Response.json({ error: '이미 쓰고 있는 계정이에요. 다시 확인해 주세요.' }, { status: 409 }))
       }
       console.error(error)
