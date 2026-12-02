@@ -178,3 +178,10 @@ test.each([
 ])('이미 지난 "%s"는 일정으로 넣지 않는다', (input, at) => {
   expect(parseInput(input, at).type).not.toBe('event')
 })
+
+test.each([
+  ['01012345678에게 전화해줘', { type: 'call', recipient: '01012345678' }],
+  ['010-1234-5678한테 문자 보내줘', { type: 'message', channel: 'sms', recipient: '010-1234-5678', message: '' }],
+])('받는 사람이 전화번호여도 바로 건다: %s', (input, expected) => {
+  expect(parseInput(input, now)).toEqual(expected)
+})
