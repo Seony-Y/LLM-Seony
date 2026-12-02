@@ -120,7 +120,10 @@ export async function postAccount(
 export function serverRecords(accessKey: string): RemoteRecords {
   return {
     async push(rows) {
-      await call(accessKey, 'records', rows)
+      const response = await call(accessKey, 'records', rows)
+      // 예전 서버는 내용 없이 204로 답한다.
+      if (response.status === 204) return
+      return (await readJson<{ rejected?: RemoteRow[] }>(response)).rejected ?? []
     },
     async pull(afterSeq) {
       return readJson<RemoteRow[]>(await call(accessKey, `records?after=${afterSeq}`))

@@ -13,7 +13,8 @@ export interface RemoteRow {
 }
 
 export interface RemoteRecords {
-  push(rows: Omit<RemoteRow, 'seq'>[]): Promise<void>
+  /** 서버가 받아들이지 않은 행은 서버 쪽 값을 돌려준다. 예전 서버는 아무것도 돌려주지 않는다. */
+  push(rows: Omit<RemoteRow, 'seq'>[]): Promise<RemoteRow[] | void>
   /** seq 순서로 한 쪽씩 준다. 더 없으면 빈 배열이다. */
   pull(afterSeq: number): Promise<RemoteRow[]>
 }
@@ -72,7 +73,7 @@ export async function syncRecords(remote: RemoteRecords, userId: string): Promis
   const pending = await db.getAllFromIndex('records', 'dirty', 1)
   for (let start = 0; start < pending.length; start += PUSH_ROWS) {
     const batch = pending.slice(start, start + PUSH_ROWS)
-    await remote.push(
+    const rejected = await remote.push(
       batch.map((record) => ({
         id: record.id,
         kind: record.kind,
@@ -82,13 +83,15 @@ export async function syncRecords(remote: RemoteRecords, userId: string): Promis
         deleted_at: record.deletedAt,
       })),
     )
+    const server = new Map((rejected ?? []).map((row) => [row.id, row]))
     const transaction = db.transaction('records', 'readwrite')
     for (const sent of batch) {
       const current = await transaction.store.get(sent.id)
       // 올리는 동안 다시 수정됐다면 다음 동기화에서 올린다.
-      if (current?.updatedAt === sent.updatedAt) {
-        await transaction.store.put({ ...current, dirty: 0 })
-      }
+      if (current?.updatedAt !== sent.updatedAt) continue
+      // 서버가 더 나중 값을 갖고 있어 받아들이지 않았으면 서버 값에 맞춘다.
+      const kept = server.get(sent.id)
+      await transaction.store.put(kept ? fromRow(kept) : { ...current, dirty: 0 })
     }
     await transaction.done
   }
@@ -103,15 +106,7 @@ export async function syncRecords(remote: RemoteRecords, userId: string): Promis
       const keepLocal =
         local?.dirty === 1 && Date.parse(local.updatedAt) > Date.parse(row.updated_at)
       if (!keepLocal) {
-        await transaction.objectStore('records').put({
-          id: row.id,
-          kind: row.kind,
-          data: row.data,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-          deletedAt: row.deleted_at,
-          dirty: 0,
-        } as AssistantRecord)
+        await transaction.objectStore('records').put(fromRow(row))
       }
       cursor = Math.max(cursor, row.seq)
     }
@@ -120,4 +115,17 @@ export async function syncRecords(remote: RemoteRecords, userId: string): Promis
   }
   await db.put('meta', new Date().toISOString(), 'lastSyncedAt')
   notifyRecords()
+}
+
+/** 서버 행을 기기 기록으로. */
+function fromRow(row: RemoteRow): AssistantRecord {
+  return {
+    id: row.id,
+    kind: row.kind,
+    data: row.data,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+  } as AssistantRecord
 }

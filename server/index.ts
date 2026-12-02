@@ -70,6 +70,16 @@ ON CONFLICT (user_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.da
   updated_at = excluded.updated_at, deleted_at = excluded.deleted_at, seq = excluded.seq
 WHERE excluded.updated_at > records.updated_at`
 
+/**
+ * 받아들이지 않은 행의 서버 쪽 값. 기기 시계가 늦어 더 예전 시각으로 고쳤거나 같은 시각에 다르게 고쳤을 때다.
+ * 돌려주지 않으면 기기는 올렸다고 여기고, 서버 행의 seq도 그대로라 다시 내려받지 않아 기기끼리 영영 달라진다.
+ */
+const REJECTED = `
+SELECT r.id, r.kind, r.data, r.created_at, r.updated_at, r.deleted_at, r.seq
+FROM records r JOIN json_each(?1) sent ON r.id = sent.value ->> 'id'
+WHERE r.user_id = ?2 AND (r.updated_at > sent.value ->> 'updated_at'
+  OR (r.updated_at = sent.value ->> 'updated_at' AND r.data <> sent.value ->> 'data'))`
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -133,9 +143,14 @@ async function route(request: Request, url: URL, env: Env): Promise<Response> {
     case 'GET /api/records':
       return Response.json(await pull(url, user, env))
     case 'POST /api/records': {
-      const rows = (await readRows(request)).map((row) => ({ ...row, user_id: user }))
-      await env.DB.prepare(UPSERT).bind(JSON.stringify(rows)).run()
-      return new Response(null, { status: 204 })
+      const rows = JSON.stringify((await readRows(request)).map((row) => ({ ...row, user_id: user })))
+      const [, rejected] = await env.DB.batch<Row & { data: string; seq: number }>([
+        env.DB.prepare(UPSERT).bind(rows),
+        env.DB.prepare(REJECTED).bind(rows, user),
+      ])
+      return Response.json({
+        rejected: rejected.results.map((row) => ({ ...row, data: JSON.parse(row.data) as unknown })),
+      })
     }
     case 'POST /api/chat':
       await spend(env, `chat:${user}`, day(new Date()), CHATS_PER_DAY)

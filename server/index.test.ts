@@ -181,10 +181,14 @@ test('하루에 쓸 수 있는 AI 횟수를 넘으면 막는다', async () => {
 })
 
 test('나중 값이 이기고 이전 값은 이력에 남는다', async () => {
-  expect((await push(row('a', '따옴표 "1"', '2026-01-01T00:00:00Z'))).status).toBe(204)
+  const accepted = await push(row('a', '따옴표 "1"', '2026-01-01T00:00:00Z'))
+  expect(accepted.status).toBe(200)
+  expect(await accepted.json()).toEqual({ rejected: [] })
   const [first] = await pull()
   await push(row('a', 'v2', '2026-01-02T00:00:00.000Z'))
-  await push(row('a', '옛값', '2025-01-01T00:00:00Z'))
+  // 받아들이지 않은 옛값에는 서버 쪽 값을 돌려줘 기기가 맞추게 한다.
+  const stale = await push(row('a', '옛값', '2025-01-01T00:00:00Z'))
+  expect(await stale.json()).toMatchObject({ rejected: [{ id: 'a', data: { t: 'v2' } }] })
   const [second] = await pull()
   expect(first.data.t).toBe('따옴표 "1"')
   expect(second).toMatchObject({ data: { t: 'v2' } })
@@ -375,7 +379,7 @@ test('장소 후보를 주고, 고른 좌표가 있으면 다시 찾지 않고 �
 
 test('출석 기록을 받는다', async () => {
   const visit = { ...row('visit-2026-11-27', 'x', '2026-11-27T01:00:00Z'), kind: 'visit', data: { date: '2026-11-27' } }
-  expect((await push(visit)).status).toBe(204)
+  expect((await push(visit)).status).toBe(200)
   expect((await pull())[0]).toMatchObject({ id: 'visit-2026-11-27', data: { date: '2026-11-27' } })
 })
 

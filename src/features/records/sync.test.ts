@@ -12,11 +12,16 @@ function fakeServer() {
   let seq = 0
   const remote: RemoteRecords = {
     async push(incoming) {
+      const rejected: RemoteRow[] = []
       for (const row of incoming) {
         const old = rows.get(row.id)
-        if (old && Date.parse(row.updated_at) <= Date.parse(old.updated_at)) continue
+        if (old && Date.parse(row.updated_at) <= Date.parse(old.updated_at)) {
+          if (Date.parse(row.updated_at) < Date.parse(old.updated_at)) rejected.push(structuredClone(old))
+          continue
+        }
         rows.set(row.id, { ...structuredClone(row), seq: ++seq })
       }
+      return rejected
     },
     async pull(after) {
       return [...rows.values()]
@@ -223,4 +228,15 @@ test('바꾸기 전에 쓴 어제와 오늘 일기만 한 번 지우고, 지난 
   await db.put('records', diary('2026-11-26', '2026-11-27T05:00:00.000Z'))
   await resetOldDiaries(new Date(2026, 10, 27, 16))
   expect(await db.get('records', '2026-11-26')).toMatchObject({ data: { body: '일기' } })
+})
+
+test('시계가 늦은 기기의 수정을 서버가 받아들이지 않으면 서버 값에 맞춘다', async () => {
+  const { remote, rows } = fakeServer()
+  await saveRecord('todo', { title: '빨래', doneAt: null }, 'a')
+  await syncRecords(remote, 'me')
+  // 다른 기기가 나중에 고친 값이 이미 서버에 있다.
+  rows.set('a', { ...rows.get('a')!, data: { title: '다른 기기의 빨래', doneAt: null }, updated_at: '2099-01-01T00:00:00.000Z', seq: 0 })
+  await saveRecord('todo', { title: '늦은 시계의 빨래', doneAt: null }, 'a')
+  await syncRecords(remote, 'me')
+  expect(await only()).toMatchObject({ dirty: 0, data: { title: '다른 기기의 빨래' } })
 })
