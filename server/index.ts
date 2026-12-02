@@ -254,10 +254,16 @@ async function googleLogin(request: Request, env: Env) {
   return { token: await startSession(env, user), ...(await account(env, user)) }
 }
 
-/** 로그인한 계정에 구글 계정을 이어 다음부터 구글로도 로그인하게 한다. */
+/**
+ * 로그인한 계정에 구글 계정을 이어 다음부터 구글로도 로그인하게 한다.
+ * 세션만 훔친 사람이 자기 구글을 이어 계속 들어오지 못하게 비밀번호를 다시 확인하고, 이미 이은 구글은 바꾸지 않는다.
+ */
 async function linkGoogle(request: Request, user: string, env: Env) {
-  const { credential } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  const { credential, password } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  await confirmPassword(password, user, env)
   const google = await verifyGoogle(credential, env)
+  const current = await env.DB.prepare('SELECT google FROM users WHERE id = ?1').bind(user).first<string | null>('google')
+  if (current && current !== google.sub) throw new HttpError(409, '이미 다른 구글 계정이 연결돼 있어요.')
   const owner = await env.DB.prepare('SELECT id FROM users WHERE google = ?1').bind(google.sub).first<string>('id')
   if (owner && owner !== user) throw new HttpError(409, '이 구글 계정은 다른 계정에 연결돼 있어요.')
   await env.DB.prepare('UPDATE users SET google = ?1 WHERE id = ?2').bind(google.sub, user).run()

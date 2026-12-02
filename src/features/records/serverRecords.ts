@@ -93,8 +93,9 @@ export async function postGoogle(credential: string): Promise<Session> {
 }
 
 /** 로그인한 계정에 구글 계정을 잇는다. */
-export async function postLinkGoogle(token: string, credential: string): Promise<Account> {
-  return readJson<Account>(await call(token, 'auth/google/link', { credential }))
+/** 세션을 훔친 사람이 잇지 못하게 비밀번호도 함께 확인한다. */
+export async function postLinkGoogle(token: string, credential: string, password: string): Promise<Account> {
+  return readJson<Account>(await call(token, 'auth/google/link', { credential, password }))
 }
 
 export async function postRecovery(token: string, password: string): Promise<string> {

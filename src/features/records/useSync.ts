@@ -124,8 +124,8 @@ export function useSync(pending: number) {
     return session
   }
 
-  async function linkGoogle(credential: string) {
-    const account = await postLinkGoogle(accessKey, credential)
+  async function linkGoogle(credential: string, password: string) {
+    const account = await postLinkGoogle(accessKey, credential, password)
     setMethods({ password: account.password, google: account.google })
   }
 

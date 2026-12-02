@@ -463,7 +463,10 @@ test('같은 이메일의 비밀번호 계정은 로그인한 뒤에만 구글�
     // 남이 먼저 이 주소로 가입했을 수도 있으니 구글 로그인만으로는 들어가지 못한다.
     expect((await google(credential)).status).toBe(409)
 
-    const link = (with_: string, as = token) => call('auth/google/link', { method: 'POST', body: JSON.stringify({ credential: with_ }) }, as)
+    const link = (with_: string, as = token, password: string = PASSWORD) =>
+      call('auth/google/link', { method: 'POST', body: JSON.stringify({ credential: with_, password }) }, as)
+    // 세션만으로는 잇지 못하고 비밀번호를 다시 확인한다.
+    expect((await link(credential, token, 'wrong-password')).status).toBe(403)
     const linked = await link(credential)
     expect(await linked.json()).toMatchObject({ id, password: true, google: true })
     expect(((await (await google(credential)).json()) as { id: string }).id).toBe(id)
@@ -472,6 +475,8 @@ test('같은 이메일의 비밀번호 계정은 로그인한 뒤에만 구글�
     // 다른 계정에 이어진 구글 계정은 또 잇지 못한다.
     const other = await signup('third@example.com')
     expect((await link(credential, other.token)).status).toBe(409)
+    // 이미 이은 구글을 다른 구글로 바꾸지 못한다.
+    expect((await link(await sign({ sub: 'g-intruder', email: 'intruder@example.com' }))).status).toBe(409)
   } finally {
     vi.unstubAllGlobals()
   }
