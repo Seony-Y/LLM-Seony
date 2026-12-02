@@ -106,7 +106,8 @@ export function relatedNotes(
     .map(({ note }) => note)
 }
 
-function rangeOf(text: string, now: Date): { from: number; to: number } | null {
+/** "어제", "지난주"처럼 말한 기간. 없으면 null. */
+export function rangeOf(text: string, now: Date): { from: number; to: number } | null {
   const days = (from: number, count: number) => {
     const start = new Date(now)
     start.setHours(0, 0, 0, 0)

@@ -50,6 +50,8 @@ const KAKAO_TIMEOUT = 8000
 /** 이만큼 가까우면 차를 탈 일이 아니다. 길찾기는 바로 앞도 한 바퀴 도는 길로 계산한다. */
 const NEARBY_METERS = 500
 const PLACE_RESULTS = 5
+/** 근처 가게를 찾을 때 볼 거리. */
+const AROUND_METERS = 3000
 const GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs'
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com']
 /** 응답에 기한이 없을 때 구글 공개 키를 다시 받는 간격. */
@@ -575,12 +577,16 @@ interface KakaoPlace {
   y: string
 }
 
-/** 장소 이름으로 찾은 후보. near가 있으면 가까운 곳이 먼저 나온다. */
-async function searchPlaces(env: Env, query: string, near: Coords | null, size: number) {
+/** 장소 이름으로 찾은 후보. near가 있으면 가까운 곳이 먼저 나온다. around면 near 둘레에서만 가까운 순으로 찾는다. */
+async function searchPlaces(env: Env, query: string, near: Coords | null, size: number, around = false) {
   const search = new URLSearchParams({ query, size: String(size) })
   if (near) {
     search.set('x', String(near.longitude))
     search.set('y', String(near.latitude))
+    if (around) {
+      search.set('radius', String(AROUND_METERS))
+      search.set('sort', 'distance')
+    }
   }
   const { documents } = await kakao<{ documents: KakaoPlace[] }>(
     env,
@@ -594,12 +600,12 @@ async function searchPlaces(env: Env, query: string, near: Coords | null, size: 
   }))
 }
 
-/** 일정에 넣을 장소를 고르도록 후보를 준다. */
+/** 일정에 넣을 장소를 고르거나, 대화에서 근처 가게를 찾도록 후보를 준다. */
 async function places(body: unknown, env: Env) {
-  const { query, near } = (body ?? {}) as { query?: unknown; near?: unknown }
+  const { query, near, around } = (body ?? {}) as { query?: unknown; near?: unknown; around?: unknown }
   const place = readPlace(query)
   if (!place) throw new HttpError(400, '찾을 장소가 필요합니다.')
-  return searchPlaces(env, place, readCoords(near), PLACE_RESULTS)
+  return searchPlaces(env, place, readCoords(near), PLACE_RESULTS, around === true)
 }
 
 /** 지금 자리에서 장소까지 차로 걸리는 시간. 고른 장소면 at에 좌표가 있다. */

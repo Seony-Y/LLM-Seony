@@ -1,4 +1,4 @@
-import { recall, type Recalled } from '../recall/recall'
+import { rangeOf, recall, type Recalled } from '../recall/recall'
 import type { AssistantRecord } from '../records/types'
 import type { TodayWeather } from '../online/weather'
 import { findDay } from './days'
@@ -88,12 +88,7 @@ export function answer(question: string, source: AnswerSource): Answer {
       action: { type: 'writeDiary', date: localDate(now), body },
     }
   }
-  if (/일기/.test(text)) {
-    const latest = diaries[0]
-    return latest
-      ? { direct: true, title: '여기 있어요.', text: `${latest.data.date}\n${latest.data.body}` }
-      : { direct: true, title: '아직 없어요.', text: '아직 쓴 일기가 없어요. "일기 써줘"라고 하면 바로 쓸게요.' }
-  }
+  if (/일기/.test(text)) return diaryAnswer(text, diaries, now)
 
   if (/날씨|기온|몇\s*도|우산|비\s*(?:와|오|올)/.test(text)) {
     if (!weather) {
@@ -140,6 +135,37 @@ function weatherAnswer(text: string, weather: TodayWeather, now: Date): string {
   const today = days.find((item) => item.date === localDate(now))
   const place = weather.place ? `${weather.place}, ` : ''
   return today ? `${place}${title} 오늘은 ${today.low}°에서 ${today.high}°예요. ${body}` : `${place}${title} ${body}`
+}
+
+/** 말한 날이나 주의 일기를 보여준다. 날을 말하지 않으면 가장 최근 것. */
+function diaryAnswer(text: string, diaries: AssistantRecord<'diary'>[], now: Date): Answer {
+  if (!diaries.length) {
+    return { direct: true, title: '아직 없어요.', text: '아직 쓴 일기가 없어요. "일기 써줘"라고 하면 바로 쓸게요.' }
+  }
+  const range = diaryRange(text, now)
+  const found = range
+    ? diaries.filter(({ data }) => {
+        const at = Date.parse(`${data.date}T00:00`)
+        return at >= range.from && at < range.to
+      })
+    : diaries.slice(0, 1)
+  if (!found.length) {
+    return { direct: true, title: '그날은 없어요.', text: '그때 쓴 일기는 없어요. 일기는 밤 10시가 지나면 써요.' }
+  }
+  // 한 주를 물으면 지난 날부터 차례로 읽게 한다.
+  const ordered = found.toSorted((left, right) => left.data.date.localeCompare(right.data.date))
+  return { direct: true, title: '여기 있어요.', text: ordered.map(({ data }) => `${data.date}\n${data.body}`).join('\n\n') }
+}
+
+/** 일기는 지난 날을 묻는 것이라 "12월 1일"을 올해의 지난 날로 읽는다. */
+function diaryRange(text: string, now: Date) {
+  const date = text.match(/(\d{1,2})월\s*(\d{1,2})일/)
+  if (!date) return rangeOf(text, now)
+  const day = new Date(now.getFullYear(), Number(date[1]) - 1, Number(date[2]))
+  if (day > now) day.setFullYear(day.getFullYear() - 1)
+  const next = new Date(day)
+  next.setDate(day.getDate() + 1)
+  return { from: day.getTime(), to: next.getTime() }
 }
 
 function same(text: string): Answer {
