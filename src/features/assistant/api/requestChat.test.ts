@@ -35,8 +35,10 @@ test('기억, 앞으로와 지난 일정, 끝낸 일, 일기를 함께 넘긴다
   expect(text).toContain('매운 음식은 못 먹음')
   expect(text).toContain('내일 12월 3일 (목) 오후 7:00 팀 회식 @강남역 - 회비 3만원')
   expect(text).toContain('보고서 보내기 (모레 12월 4일 (금)까지)')
-  expect(text).toMatch(/지난 일정:\n- 11월 28일 \(토\) 오전 10:00 치과/)
-  expect(text).toMatch(/끝낸 일:\n- 어제 12월 1일 \(화\) 택배 반품/)
+  expect(text).toMatch(/Past events, last 7 days:\n- 11월 28일 \(토\) 오전 10:00 치과/)
+  expect(text).toMatch(/Finished todos, last 7 days:\n- 어제 12월 1일 \(화\) 택배 반품/)
+  // 지시는 영어로 쓰되 답은 한국어로 하게 한다.
+  expect(text).toContain('Always reply in Korean')
   expect(text).toContain('2026-12-01 대장이 오늘 택배를 드디어 보냈다.')
   // 일주일보다 오래된 일정은 담지 않는다.
   expect(text).not.toContain('건강검진')
