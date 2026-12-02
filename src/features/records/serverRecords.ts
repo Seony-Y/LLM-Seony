@@ -93,8 +93,9 @@ export async function postGoogle(credential: string): Promise<Session> {
 }
 
 /** 로그인한 계정에 구글 계정을 잇는다. */
-export async function postLinkGoogle(token: string, credential: string): Promise<Account> {
-  return readJson<Account>(await call(token, 'auth/google/link', { credential }))
+/** 세션을 훔친 사람이 잇지 못하게 비밀번호도 함께 확인한다. */
+export async function postLinkGoogle(token: string, credential: string, password: string): Promise<Account> {
+  return readJson<Account>(await call(token, 'auth/google/link', { credential, password }))
 }
 
 export async function postRecovery(token: string, password: string): Promise<string> {
@@ -119,7 +120,10 @@ export async function postAccount(
 export function serverRecords(accessKey: string): RemoteRecords {
   return {
     async push(rows) {
-      await call(accessKey, 'records', rows)
+      const response = await call(accessKey, 'records', rows)
+      // 예전 서버는 내용 없이 204로 답한다.
+      if (response.status === 204) return
+      return (await readJson<{ rejected?: RemoteRow[] }>(response)).rejected ?? []
     },
     async pull(afterSeq) {
       return readJson<RemoteRow[]>(await call(accessKey, `records?after=${afterSeq}`))

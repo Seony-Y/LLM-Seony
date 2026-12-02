@@ -20,6 +20,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -34,16 +36,23 @@ class LocalLlmPlugin : Plugin() {
     private var ready: Deferred<Unit>? = null
     private var download: Job? = null
     @Volatile private var received = 0L
+    /** 엔진은 한 번에 하나만 답할 수 있어, 겹친 질문은 차례로 답한다. */
+    private val chatLock = Mutex()
 
     /** 모델을 처음 쓸 때 한 번 올린다. 모델이 없어 실패했으면 내려받은 뒤 다시 올린다. */
+    @Synchronized
     private fun prepare(): Deferred<Unit> {
         ready?.let { if (!it.isCompleted || it.getCompletionExceptionOrNull() == null) return it }
         return scope.async {
             if (!::engine.isInitialized) engine = AiChat.getInferenceEngine(context)
+            // 엔진은 앱 안에 하나뿐이라 화면이 다시 만들어져도 그대로 남는다. 이미 올린 모델은 다시 쓴다.
             when (val state = engine.state.first {
-                it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+                it is InferenceEngine.State.Initialized ||
+                    it is InferenceEngine.State.ModelReady ||
+                    it is InferenceEngine.State.Error
             }) {
                 is InferenceEngine.State.Error -> throw state.exception
+                is InferenceEngine.State.ModelReady -> return@async
                 else -> Unit
             }
 
@@ -101,31 +110,43 @@ class LocalLlmPlugin : Plugin() {
         call.resolve()
     }
 
-    /** 내려받은 모델을 지워 공간을 비운다. 이미 올린 모델은 앱을 다시 켤 때까지 남는다. */
+    /** 내려받은 모델을 지워 공간을 비운다. 올려 둔 모델도 내려 메모리와 파일 공간을 바로 돌려받는다. */
     @PluginMethod
     fun deleteModel(call: PluginCall) {
         download?.cancel()
-        modelFile().delete()
-        partFile().delete()
-        call.resolve()
+        scope.launch(Dispatchers.IO) {
+            chatLock.withLock {
+                if (::engine.isInitialized && engine.state.value is InferenceEngine.State.ModelReady) {
+                    runCatching { engine.cleanUp() }
+                }
+                synchronized(this@LocalLlmPlugin) { ready = null }
+                modelFile().delete()
+                partFile().delete()
+            }
+            call.resolve()
+        }
     }
 
     @PluginMethod
     fun chat(call: PluginCall) {
         val prompt = call.getString("prompt")?.trim()
         if (prompt.isNullOrEmpty()) {
-            call.reject("A prompt is required")
+            call.reject("물어볼 말이 비어 있어요.")
             return
         }
 
         scope.async {
             try {
-                prepare().await()
-                val text = engine.sendUserPrompt(prompt, 512).toList().joinToString("").trim()
-                if (text.isEmpty()) error("The local model returned no text")
+                val text = chatLock.withLock {
+                    prepare().await()
+                    engine.sendUserPrompt(prompt, 512).toList().joinToString("").trim()
+                }
+                if (text.isEmpty()) error("폰 AI가 대답을 만들지 못했어요. 다시 물어봐 주세요.")
                 call.resolve(JSObject().put("text", text))
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                call.reject(error.message ?: "Local inference failed", error)
+                call.reject(error.message ?: "폰 AI가 대답하지 못했어요.", error)
             }
         }
     }
@@ -148,14 +169,29 @@ class LocalLlmPlugin : Plugin() {
             context.assets.open("models/$MODEL_FILE").use { input ->
                 temporaryFile.outputStream().buffered(1024 * 1024).use(input::copyTo)
             }
-            if (!temporaryFile.renameTo(modelFile)) error("Failed to prepare the local model")
+            if (!temporaryFile.renameTo(modelFile)) error("폰 AI를 준비하지 못했어요.")
         }
         modelFile
     }
 
     private suspend fun fetchModel() = withContext(Dispatchers.IO) {
         val part = partFile()
+        // 다 받고 확인하던 중에 앱이 꺼졌으면 남은 것이 없으니 받지 않고 확인만 한다.
+        // 크기가 넘치면 이어 받을 수 없으니 처음부터 받는다.
+        if (part.length() > MODEL_BYTES) part.delete()
         received = part.length()
+        if (received < MODEL_BYTES) fetchPart(part)
+        else notifyListeners("downloadProgress", JSObject().put("received", received).put("total", MODEL_BYTES))
+        // 받은 파일이 그 모델이 맞는지 본다. 틀리면 이어 받을 수도 없으니 지운다.
+        if (part.length() != MODEL_BYTES || sha256(part) != MODEL_SHA256) {
+            part.delete()
+            error("받은 파일이 올바르지 않아요. 다시 내려받아 주세요.")
+        }
+        if (!part.renameTo(modelFile())) error("폰 AI를 준비하지 못했어요.")
+        notifyListeners("downloadProgress", JSObject().put("received", MODEL_BYTES).put("total", MODEL_BYTES))
+    }
+
+    private suspend fun fetchPart(part: File) = withContext(Dispatchers.IO) {
         if (modelsDir().usableSpace < MODEL_BYTES - received + SPARE_BYTES) {
             error("저장 공간이 부족해요. ${gigabytes(MODEL_BYTES - received + SPARE_BYTES)}GB 이상 비워 주세요.")
         }
@@ -163,7 +199,11 @@ class LocalLlmPlugin : Plugin() {
         try {
             // 이어 받기를 받아주지 않으면 처음부터 받는다.
             if (connection.responseCode == HttpURLConnection.HTTP_OK) received = 0
-            else if (connection.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+            else if (connection.responseCode == 416) {
+                // 받아 둔 조각이 서버 파일과 맞지 않는다. 다음에 처음부터 받게 지운다.
+                part.delete()
+                error("받던 파일이 맞지 않아 지웠어요. 다시 내려받아 주세요.")
+            } else if (connection.responseCode != HttpURLConnection.HTTP_PARTIAL) {
                 error("폰 AI를 받지 못했어요. 잠시 뒤에 다시 해 주세요. (${connection.responseCode})")
             }
             FileOutputStream(part, received > 0).buffered(1024 * 1024).use { output ->
@@ -187,13 +227,6 @@ class LocalLlmPlugin : Plugin() {
         } finally {
             connection.disconnect()
         }
-        // 받은 파일이 그 모델이 맞는지 본다. 틀리면 이어 받을 수도 없으니 지운다.
-        if (part.length() != MODEL_BYTES || sha256(part) != MODEL_SHA256) {
-            part.delete()
-            error("받은 파일이 올바르지 않아요. 다시 내려받아 주세요.")
-        }
-        if (!part.renameTo(modelFile())) error("폰 AI를 준비하지 못했어요.")
-        notifyListeners("downloadProgress", JSObject().put("received", MODEL_BYTES).put("total", MODEL_BYTES))
     }
 
     /** 다른 주소로 넘겨줘도 Range를 다시 붙이도록 직접 따라간다. */
@@ -212,23 +245,26 @@ class LocalLlmPlugin : Plugin() {
         error("폰 AI를 받을 주소를 찾지 못했어요.")
     }
 
-    private fun sha256(file: File): String {
+    /** 1GB가 넘어 몇 초 걸리므로 멈추기를 누르면 바로 멈춘다. */
+    private suspend fun sha256(file: File): String = withContext(Dispatchers.IO) {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered(1024 * 1024).use { input ->
             val buffer = ByteArray(1024 * 1024)
             while (true) {
+                ensureActive()
                 val read = input.read(buffer)
                 if (read < 0) break
                 digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun gigabytes(bytes: Long) = "%.1f".format(bytes / 1_000_000_000.0)
 
     override fun handleOnDestroy() {
-        if (::engine.isInitialized) engine.destroy()
+        // engine.destroy()는 앱 안에 하나뿐인 엔진을 다시 쓸 수 없게 만들어, 화면이 다시 만들어진 뒤
+        // 폰 AI가 영영 답하지 않았다. 엔진과 올린 모델은 앱이 끝날 때까지 두고 다음 화면이 이어 쓴다.
         scope.cancel()
         super.handleOnDestroy()
     }

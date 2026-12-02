@@ -633,7 +633,12 @@ export function createDiorama(
 
   function resize() {
     const { clientWidth: width, clientHeight: height } = container
-    if (!width || !height) return
+    // 화면이 낮아 방을 숨긴 동안에는 보이지 않는 장면을 매 프레임 그리지 않는다.
+    if (!width || !height) {
+      renderer.setAnimationLoop(null)
+      return
+    }
+    if (!still) renderer.setAnimationLoop(render)
     renderer.setSize(width, height, false)
     const narrow = width < 600
     camera.aspect = width / height
@@ -701,7 +706,6 @@ export function createDiorama(
   const observer = new ResizeObserver(resize)
   observer.observe(container)
   resize()
-  if (!still) renderer.setAnimationLoop(render)
 
   return {
     setScene,

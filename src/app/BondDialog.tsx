@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { GIFTS, type Bond } from '../features/bond/bond'
+import { database } from '../features/records/db'
 import { saveRecord } from '../features/records/recordStore'
-import { SETTINGS_ID, type RecordData } from '../features/records/types'
+import { defaultSettings, SETTINGS_ID, type RecordData } from '../features/records/types'
 import { ASSISTANT_COLORS, assistantColor } from '../features/room/colors'
 
 interface BondDialogProps {
@@ -14,6 +15,8 @@ interface BondDialogProps {
 export function BondDialog({ settings, bond, onClose }: BondDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
+  // 빠르게 연달아 골라도 앞에 고른 것이 사라지지 않게 저장을 차례로 한다.
+  const saving = useRef(Promise.resolve())
   const picked = assistantColor(settings.color).id
 
   useEffect(() => {
@@ -30,18 +33,25 @@ export function BondDialog({ settings, bond, onClose }: BondDialogProps) {
     }
   }, [onClose])
 
-  async function save(change: Partial<RecordData['setting']>) {
-    try {
-      setError('')
-      await saveRecord('setting', { ...settings, ...change }, SETTINGS_ID)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '저장하지 못했습니다.')
-    }
+  /** 화면에 받은 값이 아니라 막 저장된 설정 위에 바꾼 것만 더한다. */
+  function save(change: (current: RecordData['setting']) => Partial<RecordData['setting']>) {
+    saving.current = saving.current.then(async () => {
+      try {
+        setError('')
+        const saved = await (await database).get('records', SETTINGS_ID)
+        const current = { ...defaultSettings, ...(saved?.data as RecordData['setting'] | undefined) }
+        await saveRecord('setting', { ...current, ...change(current) }, SETTINGS_ID)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : '저장하지 못했습니다.')
+      }
+    })
+    return saving.current
   }
 
   function toggleGift(id: string) {
-    const hidden = settings.hiddenGifts ?? []
-    return save({ hiddenGifts: hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id] })
+    return save(({ hiddenGifts: hidden = [] }) => ({
+      hiddenGifts: hidden.includes(id) ? hidden.filter((other) => other !== id) : [...hidden, id],
+    }))
   }
 
   return (
@@ -105,7 +115,7 @@ export function BondDialog({ settings, bond, onClose }: BondDialogProps) {
               <button
                 type="button"
                 aria-pressed={color.id === picked}
-                onClick={() => void save({ color: color.id })}
+                onClick={() => void save(() => ({ color: color.id }))}
               >
                 <i style={{ background: `radial-gradient(circle at 35% 30%, ${color.sheen}, ${color.skin} 60%, ${color.feet})` }} />
                 {color.name}

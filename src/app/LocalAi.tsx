@@ -32,6 +32,8 @@ export function LocalAi({ onChange }: LocalAiProps) {
   // 앱에 모델이 들어 있으면 내려받을 일이 없다.
   if (!status || (status.available && !status.removable)) return null
   const total = gigabytes(status.total)
+  // 크기를 알려주지 않는 예전 앱에서는 받는 모델 크기로 보여준다.
+  const size = gigabytes(status.size ?? status.total)
 
   async function start(current: LocalAiStatus) {
     setAsking(null)
@@ -65,7 +67,7 @@ export function LocalAi({ onChange }: LocalAiProps) {
         <>
           <p>받아 뒀어요. 인터넷이 끊겨도 대화에서 "폰 AI에게 물어보기"로 물어볼 수 있어요.</p>
           <button type="button" onClick={() => setAsking('delete')}>
-            폰 AI 지우기 ({gigabytes(status.size)}GB 비우기)
+            폰 AI 지우기 ({size}GB 비우기)
           </button>
         </>
       ) : status.downloading ? (
@@ -105,7 +107,7 @@ export function LocalAi({ onChange }: LocalAiProps) {
       {asking === 'delete' && (
         <ConfirmModal
           title="폰 AI를 지울까요?"
-          body={`${gigabytes(status.size)}GB를 비워요. 다시 쓰려면 또 내려받아야 해요.`}
+          body={`${size}GB를 비워요. 다시 쓰려면 또 내려받아야 해요.`}
           confirmLabel="지우기"
           onCancel={() => setAsking(null)}
           onConfirm={() => void remove()}

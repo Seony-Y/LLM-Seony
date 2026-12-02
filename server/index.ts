@@ -37,8 +37,11 @@ const MAX_PASSWORD = 200
 const MAX_EMAIL = 254
 // Workers의 PBKDF2가 허용하는 최대 반복 횟수다.
 const PBKDF2_ROUNDS = 100_000
+/** 한 곳에서 한 계정에 틀릴 수 있는 횟수. 남이 다른 곳에서 틀려도 내 로그인은 막히지 않는다. */
 const LOGIN_FAILS_PER_EMAIL = 10
 const LOGIN_FAILS_PER_IP = 50
+/** 여러 곳에서 나눠 한 계정을 노리는 것을 막는다. */
+const LOGIN_FAILS_PER_ACCOUNT = 100
 const SIGNUPS_PER_IP = 10
 const CHATS_PER_DAY = 500
 const PLACES_PER_DAY = 500
@@ -56,6 +59,8 @@ const GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs'
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com']
 /** 응답에 기한이 없을 때 구글 공개 키를 다시 받는 간격. */
 const GOOGLE_KEYS_TTL = 3600_000
+/** 모르는 kid로 구글 키를 다시 받는 가장 짧은 간격. */
+const GOOGLE_KEYS_RETRY = 60_000
 
 // 한 문장으로 처리해 중간에 실패해도 일부만 저장되지 않는다.
 // 더 최근에 수정된 값만 받아들이고, seq는 저장할 때마다 늘어난다.
@@ -70,6 +75,16 @@ ON CONFLICT (user_id, id) DO UPDATE SET kind = excluded.kind, data = excluded.da
   updated_at = excluded.updated_at, deleted_at = excluded.deleted_at, seq = excluded.seq
 WHERE excluded.updated_at > records.updated_at`
 
+/**
+ * 받아들이지 않은 행의 서버 쪽 값. 기기 시계가 늦어 더 예전 시각으로 고쳤거나 같은 시각에 다르게 고쳤을 때다.
+ * 돌려주지 않으면 기기는 올렸다고 여기고, 서버 행의 seq도 그대로라 다시 내려받지 않아 기기끼리 영영 달라진다.
+ */
+const REJECTED = `
+SELECT r.id, r.kind, r.data, r.created_at, r.updated_at, r.deleted_at, r.seq
+FROM records r JOIN json_each(?1) sent ON r.id = sent.value ->> 'id'
+WHERE r.user_id = ?2 AND (r.updated_at > sent.value ->> 'updated_at'
+  OR (r.updated_at = sent.value ->> 'updated_at' AND r.data <> sent.value ->> 'data'))`
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -79,6 +94,12 @@ export default {
     } catch (error) {
       if (error instanceof HttpError) {
         return withCors(request, Response.json({ error: error.message }, { status: error.status }))
+      }
+      // 같은 이메일로 가입이나 연결이 동시에 들어오면 확인과 저장 사이에서 겹친다.
+      if (String(error).includes('UNIQUE constraint failed')) {
+        // 다른 곳의 버그가 이 안내 뒤에 숨지 않도록 로그는 남긴다.
+        console.error(error)
+        return withCors(request, Response.json({ error: '이미 쓰고 있는 계정이에요. 다시 확인해 주세요.' }, { status: 409 }))
       }
       console.error(error)
       return withCors(request, Response.json({ error: '서버 오류입니다.' }, { status: 500 }))
@@ -133,9 +154,14 @@ async function route(request: Request, url: URL, env: Env): Promise<Response> {
     case 'GET /api/records':
       return Response.json(await pull(url, user, env))
     case 'POST /api/records': {
-      const rows = (await readRows(request)).map((row) => ({ ...row, user_id: user }))
-      await env.DB.prepare(UPSERT).bind(JSON.stringify(rows)).run()
-      return new Response(null, { status: 204 })
+      const rows = JSON.stringify((await readRows(request)).map((row) => ({ ...row, user_id: user })))
+      const [, rejected] = await env.DB.batch<Row & { data: string; seq: number }>([
+        env.DB.prepare(UPSERT).bind(rows),
+        env.DB.prepare(REJECTED).bind(rows, user),
+      ])
+      return Response.json({
+        rejected: rejected.results.map((row) => ({ ...row, data: JSON.parse(row.data) as unknown })),
+      })
     }
     case 'POST /api/chat':
       await spend(env, `chat:${user}`, day(new Date()), CHATS_PER_DAY)
@@ -254,10 +280,16 @@ async function googleLogin(request: Request, env: Env) {
   return { token: await startSession(env, user), ...(await account(env, user)) }
 }
 
-/** 로그인한 계정에 구글 계정을 이어 다음부터 구글로도 로그인하게 한다. */
+/**
+ * 로그인한 계정에 구글 계정을 이어 다음부터 구글로도 로그인하게 한다.
+ * 세션만 훔친 사람이 자기 구글을 이어 계속 들어오지 못하게 비밀번호를 다시 확인하고, 이미 이은 구글은 바꾸지 않는다.
+ */
 async function linkGoogle(request: Request, user: string, env: Env) {
-  const { credential } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  const { credential, password } = ((await readJson(request)) ?? {}) as Record<string, unknown>
+  await confirmPassword(password, user, env)
   const google = await verifyGoogle(credential, env)
+  const current = await env.DB.prepare('SELECT google FROM users WHERE id = ?1').bind(user).first<string | null>('google')
+  if (current && current !== google.sub) throw new HttpError(409, '이미 다른 구글 계정이 연결돼 있어요.')
   const owner = await env.DB.prepare('SELECT id FROM users WHERE google = ?1').bind(google.sub).first<string>('id')
   if (owner && owner !== user) throw new HttpError(409, '이 구글 계정은 다른 계정에 연결돼 있어요.')
   await env.DB.prepare('UPDATE users SET google = ?1 WHERE id = ?2').bind(google.sub, user).run()
@@ -268,16 +300,24 @@ interface GoogleKey extends JsonWebKey {
   kid: string
 }
 
-let googleKeys: { keys: GoogleKey[]; until: number } | null = null
+let googleKeys: { keys: GoogleKey[]; at: number; until: number } | null = null
+
+/** 기억한 구글 공개 키를 잊는다. 테스트가 키를 바꿀 때 쓴다. */
+export function forgetGoogleKeys() {
+  googleKeys = null
+}
 
 /** 구글 공개 키. 응답의 max-age 동안 같은 isolate에서 다시 쓴다. */
 async function fetchGoogleKeys(refresh = false) {
-  if (!refresh && googleKeys && googleKeys.until > Date.now()) return googleKeys.keys
+  // 없는 kid를 넣은 토큰을 계속 보내도 구글에 매번 묻지 않게, 새로 받는 것은 잠깐에 한 번만 한다.
+  const fresh = googleKeys && googleKeys.until > Date.now()
+  const justFetched = googleKeys && Date.now() - googleKeys.at < GOOGLE_KEYS_RETRY
+  if (googleKeys && (refresh ? justFetched : fresh)) return googleKeys.keys
   const response = await fetch(GOOGLE_KEYS).catch(() => null)
   if (!response?.ok) throw new HttpError(502, '지금은 구글 로그인을 확인하지 못합니다.')
   const maxAge = Number(response.headers.get('Cache-Control')?.match(/max-age=(\d+)/)?.[1])
   const { keys } = (await response.json()) as { keys: GoogleKey[] }
-  googleKeys = { keys, until: Date.now() + (maxAge > 0 ? maxAge * 1000 : GOOGLE_KEYS_TTL) }
+  googleKeys = { keys, at: Date.now(), until: Date.now() + (maxAge > 0 ? maxAge * 1000 : GOOGLE_KEYS_TTL) }
   return keys
 }
 
@@ -296,6 +336,12 @@ async function verifyGoogle(credential: unknown, env: Env): Promise<{ sub: strin
     throw invalid
   }
   if (header.alg !== 'RS256') throw invalid
+  let signature: Uint8Array
+  try {
+    signature = fromBase64url(parts[2])
+  } catch {
+    throw invalid
+  }
   // 구글이 키를 바꾼 직후라면 한 번 새로 받는다.
   const jwk =
     (await fetchGoogleKeys()).find(({ kid }) => kid === header.kid) ??
@@ -303,7 +349,7 @@ async function verifyGoogle(credential: unknown, env: Env): Promise<{ sub: strin
   if (!jwk) throw invalid
   const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
   const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
-  if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, fromBase64url(parts[2]), signed))) throw invalid
+  if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, signed))) throw invalid
 
   const now = Date.now()
   const valid =
@@ -334,19 +380,16 @@ function readRecoveryCode(value: unknown) {
 /** 복구 코드로 새 비밀번호를 정한다. 쓴 코드는 바꾸고 모든 기기를 로그아웃시킨다. */
 async function recover(request: Request, env: Env) {
   const { email, password, code } = await readCredentials(request)
-  const hour = new Date().toISOString().slice(0, 13)
-  const counters = [`login:${email}`, `login-ip:${clientIp(request)}`]
-  await checkLimit(env, counters[0], hour, LOGIN_FAILS_PER_EMAIL)
-  await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
+  const succeeded = await holdAttempt(env, request, 'recover', email)
   const found = await env.DB.prepare('SELECT id, recovery FROM users WHERE email = ?1')
     .bind(email)
     .first<{ id: string; recovery: string | null }>()
   const given = readRecoveryCode(code)
   const encoder = new TextEncoder()
   if (!found?.recovery || !given || !sameBytes(encoder.encode(await hash(given)), encoder.encode(found.recovery))) {
-    for (const name of counters) await spend(env, name, hour, Infinity)
     throw new HttpError(401, '이메일이나 복구 코드가 맞지 않습니다.')
   }
+  await succeeded()
   const recovery = recoveryCode()
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET password = ?1, recovery = ?2 WHERE id = ?3').bind(
@@ -370,19 +413,14 @@ async function renewRecovery(request: Request, user: string, env: Env) {
 
 async function login(request: Request, env: Env) {
   const { email, password } = await readCredentials(request)
-  const hour = new Date().toISOString().slice(0, 13)
-  const counters = [`login:${email}`, `login-ip:${clientIp(request)}`]
-  await checkLimit(env, counters[0], hour, LOGIN_FAILS_PER_EMAIL)
-  await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
+  const succeeded = await holdAttempt(env, request, 'login', email)
   const found = await env.DB.prepare('SELECT id, password FROM users WHERE email = ?1')
     .bind(email)
     .first<{ id: string; password: string | null }>()
   // 없는 이메일이나 구글로만 가입한 계정도 같은 시간이 걸리게 한다. 이때 비교한 결과는 쓰지 않는다.
   const valid = await verifyPassword(password, found?.password ?? (await hashPassword(password)))
-  if (!found?.password || !valid) {
-    for (const name of counters) await spend(env, name, hour, Infinity)
-    throw new HttpError(401, '이메일이나 비밀번호가 맞지 않습니다.')
-  }
+  if (!found?.password || !valid) throw new HttpError(401, '이메일이나 비밀번호가 맞지 않습니다.')
+  await succeeded()
   return { token: await startSession(env, found.id), ...(await account(env, found.id)) }
 }
 
@@ -438,11 +476,33 @@ function day(date: Date) {
   return date.toISOString().slice(0, 10)
 }
 
-async function checkLimit(env: Env, name: string, slot: string, limit: number) {
-  const used = await env.DB.prepare('SELECT count FROM limits WHERE name = ?1 AND slot = ?2')
-    .bind(name, slot)
-    .first<number>('count')
-  if ((used ?? 0) >= limit) throw new HttpError(429, '시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.')
+/**
+ * 로그인이나 복구를 해 보기 전에 실패 한 번으로 먼저 센다. 확인과 기록 사이에 비밀번호 계산이 끼어
+ * 동시에 보낸 요청이 모두 한도를 통과하지 않게 한다. 맞으면 돌려받는 함수로 센 것을 되돌린다.
+ */
+async function holdAttempt(env: Env, request: Request, kind: 'login' | 'recover', email: string) {
+  const hour = new Date().toISOString().slice(0, 13)
+  const ip = clientIp(request)
+  const counters: [string, number][] = [
+    [`${kind}:${email}:${ip}`, LOGIN_FAILS_PER_EMAIL],
+    [`login-ip:${ip}`, LOGIN_FAILS_PER_IP],
+    [`${kind}:${email}`, LOGIN_FAILS_PER_ACCOUNT],
+  ]
+  for (const [name, limit] of counters) {
+    const used = await env.DB.prepare(
+      'INSERT INTO limits (name, slot, count) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET count = count + 1 RETURNING count',
+    )
+      .bind(name, hour)
+      .first<number>('count')
+    if ((used ?? 0) > limit) throw new HttpError(429, '시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.')
+  }
+  return async () => {
+    await env.DB.batch(
+      counters.map(([name]) =>
+        env.DB.prepare('UPDATE limits SET count = count - 1 WHERE name = ?1 AND slot = ?2 AND count > 0').bind(name, hour),
+      ),
+    )
+  }
 }
 
 /** 한 번 쓴 것으로 세고, 한도를 넘으면 막는다. */
@@ -722,7 +782,7 @@ async function backup(env: Env, now: Date) {
   let records: unknown[] = []
   const save = async () => {
     if (!user) return
-    await env.BACKUPS.put(`${user}/${day(now)}`, JSON.stringify({ version: 1, exportedAt, records }), {
+    await env.BACKUPS.put(`${user}/${day(now)}`, JSON.stringify({ version: 1, exportedAt, account: user, records }), {
       expirationTtl: BACKUP_DAYS * 86_400,
     })
   }

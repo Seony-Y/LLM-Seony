@@ -5,6 +5,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -12,9 +13,11 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
@@ -45,9 +48,21 @@ class GoogleSignInPlugin : Plugin() {
                 }
             } catch (_: GetCredentialCancellationException) {
                 call.reject("취소했어요.", "CANCELED")
-            } catch (error: GetCredentialException) {
-                call.reject(error.message ?: "구글 로그인을 하지 못했어요.")
+            } catch (_: NoCredentialException) {
+                call.reject("이 폰에 로그인된 구글 계정이 없어요. 폰 설정에서 구글 계정을 추가해 주세요.")
+            } catch (_: GetCredentialException) {
+                call.reject("구글 로그인을 하지 못했어요. 잠시 뒤에 다시 해 주세요.")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // 받은 토큰을 읽지 못한 경우 등. 잡지 않으면 앱이 꺼진다.
+                call.reject("구글 계정을 받지 못했어요.")
             }
         }
+    }
+
+    override fun handleOnDestroy() {
+        scope.cancel()
+        super.handleOnDestroy()
     }
 }

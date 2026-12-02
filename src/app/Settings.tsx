@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { useEffect, useRef, useState } from 'react'
-import { clearNotifications, exactAlarmAllowed, openExactAlarmSetting } from '../features/notify/notifications'
+import { exactAlarmAllowed, openExactAlarmSetting } from '../features/notify/notifications'
 import { exportBackup, importBackup } from '../features/records/backup'
 import { emptyTrash, setDeleted } from '../features/records/recordStore'
 import { applyUpdate, type UpdateStatus } from '../features/update/appUpdate'
@@ -8,12 +8,13 @@ import type { AssistantRecord } from '../features/records/types'
 import { serverConfigured } from '../features/records/serverRecords'
 import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
-import { requestWidgetPin, updateTodoWidget, updateWidget } from '../features/widget/roomWidget'
+import { requestWidgetPin } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
 import { googleConfigured } from '../features/records/google'
 import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { GoogleButton } from './GoogleButton'
+import { forgetDevice } from './device'
 import { GUIDE_PATH } from './GuidePage'
 import { LocalAi } from './LocalAi'
 import { Preferences } from './Preferences'
@@ -129,8 +130,10 @@ export function Settings({ records, sync, open, updateStatus, onClose, onOnboard
               type="file"
               accept="application/json,.json"
               onChange={(event) => {
-                const { files } = event.target
-                void attempt(() => restore(files?.[0]))
+                const file = event.target.files?.[0]
+                // 같은 파일을 다시 골라도 바뀐 것으로 알도록 비운다.
+                event.target.value = ''
+                void attempt(() => restore(file))
               }}
             />
           </label>
@@ -201,6 +204,8 @@ function Account({ sync, attempt }: AccountProps) {
   // 비밀번호나 구글로 다시 확인해야 하는 일.
   const [asking, setAsking] = useState<'password' | 'recovery' | 'delete' | 'google' | null>(null)
   const [unsent, setUnsent] = useState(0)
+  // 구글을 이을 때 다시 확인할 비밀번호.
+  const [linkPassword, setLinkPassword] = useState('')
   // 로그인은 첫 화면에서 한다. 로그아웃하면 그 화면으로 돌아간다.
   if (!serverConfigured || !sync.connected) return null
   // 서버에서 받기 전에는 비밀번호 계정으로 본다.
@@ -266,7 +271,13 @@ function Account({ sync, attempt }: AccountProps) {
           </>
         )}
         {canLinkGoogle && (
-          <button type="button" onClick={() => setAsking(asking === 'google' ? null : 'google')}>
+          <button
+            type="button"
+            onClick={() => {
+              setLinkPassword('')
+              setAsking(asking === 'google' ? null : 'google')
+            }}
+          >
             구글 계정 연결
           </button>
         )}
@@ -276,15 +287,29 @@ function Account({ sync, attempt }: AccountProps) {
       </div>
       {asking === 'google' && (
         <div className="login">
-          <p>연결하면 다음부터 구글로도 이 계정에 로그인해요. 비밀번호 로그인도 그대로 써요.</p>
-          <GoogleButton
-            label="구글 계정 연결"
-            onCredential={async (credential) => {
-              await sync.linkGoogle(credential)
-              setAsking(null)
-              void attempt(async () => '구글 계정을 연결했어요.')
-            }}
+          <p>연결하면 다음부터 구글로도 이 계정에 로그인해요. 비밀번호 로그인도 그대로 써요. 먼저 비밀번호로 확인해요.</p>
+          <input
+            type="password"
+            autoComplete="current-password"
+            aria-label="지금 비밀번호"
+            placeholder="지금 비밀번호"
+            value={linkPassword}
+            onChange={(event) => setLinkPassword(event.target.value)}
           />
+          {/* 구글 창을 다 거친 뒤에 비밀번호가 비었다고 하지 않도록, 적은 뒤에 버튼을 보인다. */}
+          {linkPassword.length < 8 ? (
+            <p>비밀번호를 적으면 구글 연결 버튼이 나와요.</p>
+          ) : (
+            <GoogleButton
+              label="구글 계정 연결"
+              onCredential={async (credential) => {
+                await sync.linkGoogle(credential, linkPassword)
+                setLinkPassword('')
+                setAsking(null)
+                void attempt(async () => '구글 계정을 연결했어요.')
+              }}
+            />
+          )}
         </div>
       )}
       {asking === 'delete' && !hasPassword && (
@@ -332,9 +357,4 @@ function Account({ sync, attempt }: AccountProps) {
       )}
     </>
   )
-}
-
-/** 다음에 이 기기를 쓰는 사람에게 앞 계정의 알림과 위젯이 남지 않게 한다. */
-async function forgetDevice() {
-  await Promise.all([clearNotifications(), updateWidget([]), updateTodoWidget([])]).catch(console.error)
 }

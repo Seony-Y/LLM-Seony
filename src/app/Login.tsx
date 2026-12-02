@@ -20,6 +20,12 @@ export function Login({ sync }: { sync: Sync }) {
               <h2>로그인해 주세요</h2>
               <p>기록은 계정마다 서버에 보관돼 다른 기기에서도 이어 써요. 처음이면 가입부터 해요.</p>
               {sync.error && <p role="alert">{sync.error}</p>}
+              {sync.expired && sync.expired.unsent > 0 && (
+                <p role="alert">
+                  {sync.expired.email} 계정에서 아직 서버에 보내지 못한 기록이 {sync.expired.unsent}개 있어요. 같은 계정으로
+                  다시 로그인하면 이어서 보내요. 다른 계정으로 로그인하면 이 기기에서 지워져요.
+                </p>
+              )}
               {googleConfigured && (
                 <>
                   <GoogleButton onCredential={sync.signInWithGoogle} />

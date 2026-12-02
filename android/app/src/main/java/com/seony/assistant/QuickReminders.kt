@@ -43,7 +43,7 @@ class QuickRemindersPlugin : Plugin() {
 class QuickReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED -> QuickReminders.restore(context)
+            Intent.ACTION_BOOT_COMPLETED -> QuickReminders.restoreAfterBoot(context)
             QuickReminders.ACTION_SHOW -> QuickReminders.show(context, QuickReminders.itemOf(intent))
             QuickReminders.ACTION_SHOW_AGAIN -> {
                 val item = QuickReminders.itemOf(intent)
@@ -74,8 +74,10 @@ object QuickReminders {
     private const val EXTRA_ITEM = "item"
     private const val PREFERENCES = "quick_reminders"
     private const val KEY_ITEMS = "items"
-    /** 미뤄둔 알림의 id. 로그아웃할 때 지우려고 둔다. */
+    /** 예전 앱이 남긴 미뤄둔 알림의 id. 로그아웃할 때 지우려고 둔다. */
     private const val KEY_SNOOZED = "snoozed"
+    /** 미뤄둔 알림 전체. 알람은 재부팅하면 사라지므로 내용과 시각을 남겨 다시 건다. */
+    private const val KEY_SNOOZED_ITEMS = "snoozed_items"
     /** 알림 플러그인과 같은 채널을 써서 알림 설정이 한곳에 있게 한다. */
     private const val CHANNEL = "default"
 
@@ -90,16 +92,19 @@ object QuickReminders {
     }
 
     fun snooze(context: Context, item: JSONObject) {
-        val saved = preferences(context)
-        val ids = saved.getStringSet(KEY_SNOOZED, emptySet())!! + item.optInt("id").toString()
-        saved.edit().putStringSet(KEY_SNOOZED, ids).apply()
+        val id = item.optInt("id")
+        saveSnoozed(context, snoozed(context).filter { it.optInt("id") != id } + item)
         alarm(context, item, ACTION_SHOW_AGAIN)
     }
 
     fun forgetSnooze(context: Context, id: Int) {
-        val saved = preferences(context)
-        val ids = saved.getStringSet(KEY_SNOOZED, emptySet())!! - id.toString()
-        saved.edit().putStringSet(KEY_SNOOZED, ids).apply()
+        saveSnoozed(context, snoozed(context).filter { it.optInt("id") != id })
+    }
+
+    private fun snoozed(context: Context) = list(preferences(context).getString(KEY_SNOOZED_ITEMS, null))
+
+    private fun saveSnoozed(context: Context, items: List<JSONObject>) {
+        preferences(context).edit().putString(KEY_SNOOZED_ITEMS, JSONArray(items).toString()).apply()
     }
 
     /** 예약한 알림과 미뤄둔 알림을 모두 지운다. */
@@ -107,10 +112,11 @@ object QuickReminders {
         schedule(context, JSONArray())
         val saved = preferences(context)
         // 알람은 요청 코드와 action으로 찾으므로 id만 있으면 된다.
-        for (id in saved.getStringSet(KEY_SNOOZED, emptySet())!!) {
-            alarmManager(context).cancel(pending(context, ACTION_SHOW_AGAIN, JSONObject().put("id", id.toInt())))
+        val ids = saved.getStringSet(KEY_SNOOZED, emptySet())!!.map { it.toInt() } + snoozed(context).map { it.optInt("id") }
+        for (id in ids) {
+            alarmManager(context).cancel(pending(context, ACTION_SHOW_AGAIN, JSONObject().put("id", id)))
         }
-        saved.edit().remove(KEY_SNOOZED).apply()
+        saved.edit().remove(KEY_SNOOZED).remove(KEY_SNOOZED_ITEMS).apply()
     }
 
     /** 다시 켠 뒤에도 알림이 울리도록 남은 예약을 건다. */
@@ -118,6 +124,20 @@ object QuickReminders {
         val now = System.currentTimeMillis()
         for (item in list(preferences(context).getString(KEY_ITEMS, null))) {
             if (item.optLong("at") > now) alarm(context, item)
+        }
+    }
+
+    /** 부팅한 뒤에 부른다. 미뤄둔 알림은 다시 걸고, 꺼진 사이에 시각이 지났으면 바로 띄운다. */
+    fun restoreAfterBoot(context: Context) {
+        restore(context)
+        val now = System.currentTimeMillis()
+        for (item in snoozed(context)) {
+            if (item.optLong("at") > now) {
+                alarm(context, item, ACTION_SHOW_AGAIN)
+            } else {
+                forgetSnooze(context, item.optInt("id"))
+                show(context, item)
+            }
         }
     }
 

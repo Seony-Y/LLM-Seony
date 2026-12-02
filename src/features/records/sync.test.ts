@@ -12,11 +12,16 @@ function fakeServer() {
   let seq = 0
   const remote: RemoteRecords = {
     async push(incoming) {
+      const rejected: RemoteRow[] = []
       for (const row of incoming) {
         const old = rows.get(row.id)
-        if (old && Date.parse(row.updated_at) <= Date.parse(old.updated_at)) continue
+        if (old && Date.parse(row.updated_at) <= Date.parse(old.updated_at)) {
+          if (Date.parse(row.updated_at) < Date.parse(old.updated_at)) rejected.push(structuredClone(old))
+          continue
+        }
         rows.set(row.id, { ...structuredClone(row), seq: ++seq })
       }
+      return rejected
     },
     async pull(after) {
       return [...rows.values()]
@@ -166,8 +171,24 @@ test('로그아웃하면 기록과 로그인 정보를 지우고, 보내지 못�
   await forgetAccount()
   expect(await loadRecords()).toHaveLength(0)
   expect(await db.get('meta', 'accessKey')).toBeUndefined()
-  expect(await db.get('meta', 'serverId')).toBeUndefined()
+  expect(await db.get('meta', 'serverId')).not.toBe('me')
   expect(await db.get('meta', 'deviceId')).toBe('device')
+})
+
+test('로그아웃한 뒤 늦게 저장된 기록은 다음에 로그인한 계정으로 올리지 않는다', async () => {
+  await forgetAccount()
+  // 로그아웃 직전에 보낸 질문의 답이 늦게 와서 저장된 경우.
+  await saveRecord('todo', { title: '앞 사람의 대화', doneAt: null }, 'a')
+  const { remote, rows } = fakeServer()
+  await linkAccount('other')
+  await syncRecords(remote, 'other')
+  expect(rows.size).toBe(0)
+  expect(await loadRecords()).toHaveLength(0)
+})
+
+test('로그아웃한 뒤에는 늦게 끝난 동기화도 기록을 올리지 않는다', async () => {
+  await forgetAccount()
+  await expect(syncRecords(fakeServer().remote, 'me')).rejects.toThrow()
 })
 
 test('여러 쪽이어도 모두 내려받는다', async () => {
@@ -188,6 +209,9 @@ test('백업은 더 최근 기록만 되살리고 잘못된 파일은 거절한�
   expect(await importBackup(JSON.stringify({ version: 1, records: [old] }))).toBe(0)
   expect(await importBackup(JSON.stringify({ version: 1, records: [{ ...old, id: 'b' }] }))).toBe(1)
   await expect(importBackup('{"version":2}')).rejects.toThrow('백업 파일')
+  // 다른 계정의 백업은 받지 않고, 같은 계정의 백업은 받는다.
+  await expect(importBackup(JSON.stringify({ version: 1, account: 'other', records: [{ ...old, id: 'c' }] }))).rejects.toThrow('다른 계정')
+  expect(await importBackup(JSON.stringify({ version: 1, account: 'me', records: [{ ...old, id: 'd' }] }))).toBe(1)
 })
 
 test('바꾸기 전에 쓴 어제와 오늘 일기만 한 번 지우고, 지난 일기는 남긴다', async () => {
@@ -207,4 +231,33 @@ test('바꾸기 전에 쓴 어제와 오늘 일기만 한 번 지우고, 지난 
   await db.put('records', diary('2026-11-26', '2026-11-27T05:00:00.000Z'))
   await resetOldDiaries(new Date(2026, 10, 27, 16))
   expect(await db.get('records', '2026-11-26')).toMatchObject({ data: { body: '일기' } })
+})
+
+test('시계가 늦은 기기의 수정을 서버가 받아들이지 않으면 서버 값에 맞춘다', async () => {
+  const { remote, rows } = fakeServer()
+  await saveRecord('todo', { title: '빨래', doneAt: null }, 'a')
+  await syncRecords(remote, 'me')
+  // 다른 기기가 나중에 고친 값이 이미 서버에 있다.
+  rows.set('a', { ...rows.get('a')!, data: { title: '다른 기기의 빨래', doneAt: null }, updated_at: '2099-01-01T00:00:00.000Z', seq: 0 })
+  await saveRecord('todo', { title: '늦은 시계의 빨래', doneAt: null }, 'a')
+  await syncRecords(remote, 'me')
+  expect(await only()).toMatchObject({ dirty: 0, data: { title: '다른 기기의 빨래' } })
+})
+
+test('긴 한글 기록이 많아도 서버 한도를 넘지 않게 나눠 올린다', async () => {
+  const { remote, rows } = fakeServer()
+  const sizes: number[] = []
+  const counting: RemoteRecords = {
+    async push(incoming) {
+      sizes.push(new TextEncoder().encode(JSON.stringify(incoming)).length)
+      return remote.push(incoming)
+    },
+    pull: remote.pull,
+  }
+  const long = '가'.repeat(10_000)
+  for (let index = 0; index < 100; index += 1) await saveRecord('note', { body: long }, `n${index}`)
+  await syncRecords(counting, 'me')
+  expect(rows.size).toBe(100)
+  expect(sizes.length).toBeGreaterThan(1)
+  expect(Math.max(...sizes)).toBeLessThan(1_000_000)
 })

@@ -118,7 +118,11 @@ test.each(['내일 3시에 회의 잡혔어', '6시에 회식 생겼어', '오�
 )
 
 test.each([
-  ['매일 8시 운동', '2026-11-24 20 운동', { every: 'day' }],
+  // 반복 일정은 지금 몇 시에 말했는지와 상관없이 말한 시각을 지키고, 오늘 차례가 지났으면 다음 차례부터다.
+  ['매일 8시 운동', '2026-11-25 8 운동', { every: 'day' }],
+  ['매일 밤 11시 일기', '2026-11-24 23 일기', { every: 'day' }],
+  ['매월 24일 오전 9시 보고', '2026-12-24 9 보고', { every: 'month', on: 24 }],
+  ['매주 화요일 9시 스터디', '2026-12-01 9 스터디', { every: 'week' }],
   ['평일 오전 9시 출근', '2026-11-25 9 출근', { every: 'weekday' }],
   ['매주 월요일 10시 주간 회의', '2026-11-30 10 주간 회의', { every: 'week' }],
   ['금요일마다 오후 6시 운동', '2026-11-27 18 운동', { every: 'week' }],
@@ -146,4 +150,38 @@ test('반복하는 말이라도 일정이나 할 일이 아니면 그대로 둔�
 test('하던 말이 섞인 제목', () => {
   expect(['치과 가야 하는데 걱정돼', '빨래 꺼내야 돼'].every(isSpoken)).toBe(true)
   expect(['치과', '주간 회의', '영양제 먹기', '민수와 저녁', '병원 예약'].some(isSpoken)).toBe(false)
+})
+
+test.each(['10분 뒤에 엄마한테 전화해줘', '2시에 팀장님께 카톡 보내줘'])('%s는 지금 거는 말이 아니라 그때 알려줄 일정이다', (input) => {
+  const parsed = parseInput(input, now)
+  expect(parsed.type).toBe('event')
+})
+
+test('때를 말하지 않으면 바로 건다', () => {
+  expect(parseInput('엄마한테 전화해줘', now)).toEqual({ type: 'call', recipient: '엄마' })
+})
+
+test('자정을 넘긴 새벽에 말한 "밤 3시"는 오늘 새벽 3시다', () => {
+  const late = new Date(2026, 10, 25, 1, 0)
+  const parsed = parseInput('밤 3시 알람', late)
+  if (parsed.type !== 'event') throw new Error(parsed.type)
+  expect(`${localDate(parsed.startsAt)} ${parsed.startsAt.getHours()}`).toBe('2026-11-25 3')
+  // 저녁에 말한 "밤 3시"는 다음 날 새벽이다.
+  const evening = parseInput('밤 3시 알람', new Date(2026, 10, 24, 22, 0))
+  if (evening.type !== 'event') throw new Error(evening.type)
+  expect(`${localDate(evening.startsAt)} ${evening.startsAt.getHours()}`).toBe('2026-11-25 3')
+})
+
+test.each([
+  ['오늘 8시 운동', new Date(2026, 10, 24, 21, 0)],
+  ['이번 주 월요일 3시 회식', new Date(2026, 10, 25, 10, 0)],
+])('이미 지난 "%s"는 일정으로 넣지 않는다', (input, at) => {
+  expect(parseInput(input, at).type).not.toBe('event')
+})
+
+test.each([
+  ['01012345678에게 전화해줘', { type: 'call', recipient: '01012345678' }],
+  ['010-1234-5678한테 문자 보내줘', { type: 'message', channel: 'sms', recipient: '010-1234-5678', message: '' }],
+])('받는 사람이 전화번호여도 바로 건다: %s', (input, expected) => {
+  expect(parseInput(input, now)).toEqual(expected)
 })

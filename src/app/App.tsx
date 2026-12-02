@@ -37,6 +37,7 @@ import { GIFTS, shownGifts } from '../features/bond/bond'
 import { searchPlaces, type Travel } from '../features/records/serverRecords'
 import { nearbyPlaces, nearbyQuery, nearbyRecord, nearbyText } from '../features/assistant/nearby'
 import { saveRecord } from '../features/records/recordStore'
+import { seriesId } from '../features/records/repeat'
 import type { AssistantRecord } from '../features/records/types'
 import { clearTalk, removeTurn, saveTurn } from '../features/records/talkStore'
 import { serverConfigured } from '../features/records/serverRecords'
@@ -61,6 +62,7 @@ import { RecordList, type View } from './RecordList'
 import { Onboarding } from './Onboarding'
 import { Settings } from './Settings'
 import { BondDialog } from './BondDialog'
+import { forgetDevice } from './device'
 import { useDiary } from './useDiary'
 import { useViewport } from './useViewport'
 import './app.css'
@@ -123,6 +125,11 @@ function App() {
   const [welcoming, setWelcoming] = useState(false)
   if (!sync.connected && !welcoming) setWelcoming(true)
   if (sync.connected && !sync.recoveryCode && welcoming) setWelcoming(false)
+  // 로그아웃, 탈퇴, 세션 만료 어느 쪽으로 로그인 화면에 와도 앞 계정의 알림과 위젯을 지운다.
+  const signedOut = serverConfigured && sync.ready && !sync.connected
+  useEffect(() => {
+    if (signedOut) void forgetDevice()
+  }, [signedOut])
 
   if (!sync.ready) return null
   if (serverConfigured && (!sync.connected || (welcoming && sync.recoveryCode))) return <Login sync={sync} />
@@ -188,9 +195,12 @@ function Home({ records, sync, updateStatus }: HomeProps) {
   const latestState = useRef(state)
   const promptInput = useRef<HTMLInputElement>(null)
   const scene = sceneFor(state)
-  // 고치는 사이에 지워진 기록은 되살리지 않는다.
+  // 고치는 사이에 지워진 기록은 되살리지 않는다. 반복 일정은 달력에서 먼 날의 차례를 골랐을 수 있어
+  // 목록에 펼쳐진 차례가 아니라 반복이 아직 있는지로 본다.
   const current =
-    editing && editing.kind === view && [...events, ...todos, ...notes].some(({ id }) => id === editing.id)
+    editing &&
+    editing.kind === view &&
+    [...events, ...todos, ...notes].some(({ id }) => seriesId(id) === seriesId(editing.id))
       ? editing
       : undefined
   const spoken = line ?? greeting(state)
@@ -781,6 +791,7 @@ ${done}` : done,
               editing={current}
               day={view === 'event' ? addDay : undefined}
               accessKey={sync.accessKey}
+              seriesStart={current?.kind === 'event' && current.data.repeat ? records.seriesStart(seriesId(current.id)) : undefined}
               onSaved={(kind) => {
                 setEditing(undefined)
                 setAddDay(undefined)

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { getPlatformProxy } from 'wrangler'
-import worker, { type Env } from './index'
+import worker, { forgetGoogleKeys, type Env } from './index'
 
 const KEY = 'k'.repeat(40)
 const PASSWORD = 'password1'
@@ -105,6 +105,21 @@ test('로그인을 계속 틀리면 잠시 막는다', async () => {
   expect((await attempt(PASSWORD)).status).toBe(429)
 })
 
+test('맞게 로그인한 것은 실패로 세지 않고, 동시에 보낸 실패도 한도 안에서만 받는다', async () => {
+  await signup('busy@example.com')
+  const attempt = (password: string) => auth('login', { email: 'busy@example.com', password })
+  for (let index = 0; index < 12; index += 1) expect((await attempt(PASSWORD)).status).toBe(200)
+  const statuses = await Promise.all(Array.from({ length: 20 }, () => attempt('wrong-password')))
+  expect(statuses.filter(({ status }) => status === 401).length).toBeLessThanOrEqual(10)
+})
+
+test('복구를 틀린 것은 로그인을 막지 않는다', async () => {
+  await signup('mine@example.com')
+  const recover = () => auth('recover', { email: 'mine@example.com', password: 'new-password', code: 'AAAA-BBBB-CCCC-DDDD' })
+  for (let index = 0; index < 10; index += 1) expect((await recover()).status).toBe(401)
+  expect((await auth('login', { email: 'mine@example.com', password: PASSWORD })).status).toBe(200)
+})
+
 test('계정마다 기록이 나뉘고, 같은 id여도 서로 덮지 않는다', async () => {
   const other = (await signup('other@example.com')).token
   await push(row('settings', '내 설정', '2026-01-01T00:00:00Z'))
@@ -181,10 +196,14 @@ test('하루에 쓸 수 있는 AI 횟수를 넘으면 막는다', async () => {
 })
 
 test('나중 값이 이기고 이전 값은 이력에 남는다', async () => {
-  expect((await push(row('a', '따옴표 "1"', '2026-01-01T00:00:00Z'))).status).toBe(204)
+  const accepted = await push(row('a', '따옴표 "1"', '2026-01-01T00:00:00Z'))
+  expect(accepted.status).toBe(200)
+  expect(await accepted.json()).toEqual({ rejected: [] })
   const [first] = await pull()
   await push(row('a', 'v2', '2026-01-02T00:00:00.000Z'))
-  await push(row('a', '옛값', '2025-01-01T00:00:00Z'))
+  // 받아들이지 않은 옛값에는 서버 쪽 값을 돌려줘 기기가 맞추게 한다.
+  const stale = await push(row('a', '옛값', '2025-01-01T00:00:00Z'))
+  expect(await stale.json()).toMatchObject({ rejected: [{ id: 'a', data: { t: 'v2' } }] })
   const [second] = await pull()
   expect(first.data.t).toBe('따옴표 "1"')
   expect(second).toMatchObject({ data: { t: 'v2' } })
@@ -375,7 +394,7 @@ test('장소 후보를 주고, 고른 좌표가 있으면 다시 찾지 않고 �
 
 test('출석 기록을 받는다', async () => {
   const visit = { ...row('visit-2026-11-27', 'x', '2026-11-27T01:00:00Z'), kind: 'visit', data: { date: '2026-11-27' } }
-  expect((await push(visit)).status).toBe(204)
+  expect((await push(visit)).status).toBe(200)
   expect((await pull())[0]).toMatchObject({ id: 'visit-2026-11-27', data: { date: '2026-11-27' } })
 })
 
@@ -393,6 +412,7 @@ async function fakeGoogle() {
   const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid, alg: 'RS256', use: 'sig' }
   const fetchKeys = vi.fn(async () => Response.json({ keys: [jwk] }))
   vi.stubGlobal('fetch', fetchKeys)
+  forgetGoogleKeys()
   const encode = (value: object | Uint8Array) =>
     Buffer.from(value instanceof Uint8Array ? value : JSON.stringify(value)).toString('base64url')
   return async (claims: object, header: object = { alg: 'RS256', kid }) => {
@@ -463,7 +483,10 @@ test('같은 이메일의 비밀번호 계정은 로그인한 뒤에만 구글�
     // 남이 먼저 이 주소로 가입했을 수도 있으니 구글 로그인만으로는 들어가지 못한다.
     expect((await google(credential)).status).toBe(409)
 
-    const link = (with_: string, as = token) => call('auth/google/link', { method: 'POST', body: JSON.stringify({ credential: with_ }) }, as)
+    const link = (with_: string, as = token, password: string = PASSWORD) =>
+      call('auth/google/link', { method: 'POST', body: JSON.stringify({ credential: with_, password }) }, as)
+    // 세션만으로는 잇지 못하고 비밀번호를 다시 확인한다.
+    expect((await link(credential, token, 'wrong-password')).status).toBe(403)
     const linked = await link(credential)
     expect(await linked.json()).toMatchObject({ id, password: true, google: true })
     expect(((await (await google(credential)).json()) as { id: string }).id).toBe(id)
@@ -472,6 +495,8 @@ test('같은 이메일의 비밀번호 계정은 로그인한 뒤에만 구글�
     // 다른 계정에 이어진 구글 계정은 또 잇지 못한다.
     const other = await signup('third@example.com')
     expect((await link(credential, other.token)).status).toBe(409)
+    // 이미 이은 구글을 다른 구글로 바꾸지 못한다.
+    expect((await link(await sign({ sub: 'g-intruder', email: 'intruder@example.com' }))).status).toBe(409)
   } finally {
     vi.unstubAllGlobals()
   }
@@ -489,6 +514,23 @@ test('구글로만 가입한 계정은 구글로 확인하고 탈퇴한다', asy
     expect((await remove({ credential: await sign({ sub: 'g-other', email: 'x@example.com' }) })).status).toBe(403)
     expect((await remove({ credential: await sign({ sub: 'g-4', email: 'leave-google@example.com' }) })).status).toBe(204)
     expect(await env.DB.prepare('SELECT count(*) AS n FROM users WHERE id = ?1').bind(id).first('n')).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('모르는 키로 만든 구글 토큰을 계속 보내도 구글 키는 잠깐에 한 번만 다시 받고, 깨진 서명은 401이다', async () => {
+  const sign = await fakeGoogle()
+  try {
+    const fetchKeys = globalThis.fetch as unknown as { mock: { calls: unknown[] } }
+    await google(await sign({ sub: 'g-k', email: 'k@example.com' }))
+    const before = fetchKeys.mock.calls.length
+    for (let index = 0; index < 5; index += 1) {
+      expect((await google(await sign({ sub: 'g-k', email: 'k@example.com' }, { alg: 'RS256', kid: `unknown-${index}` }))).status).toBe(401)
+    }
+    expect(fetchKeys.mock.calls.length - before).toBeLessThanOrEqual(1)
+    const [head, body] = (await sign({ sub: 'g-k', email: 'k@example.com' })).split('.')
+    expect((await google(`${head}.${body}.***`)).status).toBe(401)
   } finally {
     vi.unstubAllGlobals()
   }

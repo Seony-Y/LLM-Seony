@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { localDate } from '../features/assistant/speech'
 import { saveRecord } from '../features/records/recordStore'
-import { REPEAT_LABEL, repeatOf, seriesId } from '../features/records/repeat'
+import { REPEAT_LABEL, repeatOf, seriesId, shiftSeries } from '../features/records/repeat'
 import type { Coords } from '../features/records/serverRecords'
 import type { AssistantRecord, Repeat } from '../features/records/types'
 import { formatInputTime, nextHour } from './dates'
@@ -17,6 +17,8 @@ interface AddFormProps {
   day?: string
   /** 장소 후보를 찾을 서버 키. 없으면 이름만 적는다. */
   accessKey: string
+  /** 고치는 일정이 반복의 한 차례일 때, 반복이 처음 시작한 때. */
+  seriesStart?: string
   onSaved: (kind: AddKind) => void
   onCancel: () => void
 }
@@ -24,7 +26,7 @@ interface AddFormProps {
 const LABEL = { event: '일정', todo: '할 일', note: '기억할 것' }
 
 /** 보고 있는 탭의 기록만 추가하거나 고친다. */
-export function AddForm({ kind, editing, day, accessKey, onSaved, onCancel }: AddFormProps) {
+export function AddForm({ kind, editing, day, accessKey, seriesStart, onSaved, onCancel }: AddFormProps) {
   const first = initial(kind, editing, day)
   const [text, setText] = useState(first.text)
   const [date, setDate] = useState(first.date)
@@ -43,24 +45,28 @@ export function AddForm({ kind, editing, day, accessKey, onSaved, onCancel }: Ad
     submit.preventDefault()
     const value = text.trim()
     if (!value) return setError('내용을 적어주세요.')
-    if (kind !== 'note' && !date) return setError('날짜를 골라주세요.')
+    // 할 일은 날짜 없이도 둘 수 있다. 반복하려면 시작할 날이 있어야 한다.
+    if (kind === 'event' && !date) return setError('날짜를 골라주세요.')
+    if (kind === 'todo' && every && !date) return setError('반복하려면 날짜를 골라주세요.')
     const startsAt = new Date(`${date}T${time}`)
     const moved = date !== first.date || time !== first.time || !editing
     if (kind === 'event' && moved && !(startsAt > new Date())) return setError('앞으로 올 시간을 골라주세요.')
 
     setBusy(true)
     try {
-      const repeat = repeatOf(every, startsAt)
       if (kind === 'event') {
         const base = editing?.kind === 'event' ? editing.data : { note: '', remind: true }
         const where = place.trim() || undefined
         const at = where ? placeAt : undefined
-        const data = { ...base, title: value, startsAt: startsAt.toISOString(), repeat, place: where, placeAt: at }
+        // 반복의 한 차례를 고쳐도 반복이 시작한 날은 지키고, 옮긴 만큼만 반복 전체를 옮긴다.
+        const shifted = seriesStart && editing && every ? shiftSeries(seriesStart, first, startsAt) : startsAt
+        const repeat = repeatOf(every, shifted)
+        const data = { ...base, title: value, startsAt: shifted.toISOString(), repeat, place: where, placeAt: at }
         await saveRecord('event', data, editing && seriesId(editing.id))
       } else if (kind === 'todo') {
         const base = editing?.kind === 'todo' ? editing.data : { doneAt: null }
-        const due = repeatOf(every, new Date(`${date}T00:00`))
-        await saveRecord('todo', { ...base, title: value, dueDate: date, repeat: due }, editing?.id)
+        const due = date ? repeatOf(every, new Date(`${date}T00:00`)) : undefined
+        await saveRecord('todo', { ...base, title: value, dueDate: date || undefined, repeat: due }, editing?.id)
       } else {
         await saveRecord('note', { body: value }, editing?.id)
       }
@@ -184,9 +190,11 @@ function initial(kind: AddKind, editing?: AssistantRecord<AddKind>, day?: string
   if (editing.kind === 'note') return { ...base, text: editing.data.body }
   const every = editing.data.repeat?.every ?? ''
   if (editing.kind === 'todo') {
-    return { ...base, text: editing.data.title, date: editing.data.dueDate ?? base.date, every }
+    // 날짜 없이 맡긴 할 일은 고칠 때도 날짜를 비워 둔다.
+    return { ...base, text: editing.data.title, date: editing.data.dueDate ?? '', every }
   }
   const at = new Date(editing.data.startsAt)
   const { title, place = '', placeAt } = editing.data
   return { text: title, date: localDate(at), time: formatInputTime(at), every, place, placeAt }
 }
+

@@ -87,3 +87,13 @@ export function nextOccurrences(events: EventRecord[], now: Date): EventRecord[]
       return true
     })
 }
+
+/** 고친 차례가 원래 차례에서 옮겨진 만큼 반복의 시작도 옮긴다. 날짜는 날 단위로, 시각은 고친 시각으로. */
+export function shiftSeries(seriesStart: string, before: { date: string; time: string }, after: Date): Date {
+  const start = new Date(seriesStart)
+  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const days = Math.round((day(after) - Date.parse(`${before.date}T00:00`)) / (24 * 60 * 60 * 1000))
+  const moved = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days)
+  moved.setHours(after.getHours(), after.getMinutes(), 0, 0)
+  return moved
+}

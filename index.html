@@ -12,7 +12,11 @@
       addEventListener(
         'error',
         function (event) {
-          if (!(event.target instanceof HTMLScriptElement)) return
+          // 이 사이트의 화면 파일만 본다. 구글 로그인처럼 밖에서 불러오는 스크립트가 막힌 것은 새로 열어도 소용없다.
+          var script = event.target
+          if (!(script instanceof HTMLScriptElement)) return
+          var src = new URL(script.src || '/', location.href)
+          if (src.origin !== location.origin || src.pathname.indexOf('/assets/') !== 0) return
           var key = 'reload-after-deploy'
           var tries = []
           try {
