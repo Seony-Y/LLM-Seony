@@ -209,6 +209,9 @@ test('백업은 더 최근 기록만 되살리고 잘못된 파일은 거절한�
   expect(await importBackup(JSON.stringify({ version: 1, records: [old] }))).toBe(0)
   expect(await importBackup(JSON.stringify({ version: 1, records: [{ ...old, id: 'b' }] }))).toBe(1)
   await expect(importBackup('{"version":2}')).rejects.toThrow('백업 파일')
+  // 다른 계정의 백업은 받지 않고, 같은 계정의 백업은 받는다.
+  await expect(importBackup(JSON.stringify({ version: 1, account: 'other', records: [{ ...old, id: 'c' }] }))).rejects.toThrow('다른 계정')
+  expect(await importBackup(JSON.stringify({ version: 1, account: 'me', records: [{ ...old, id: 'd' }] }))).toBe(1)
 })
 
 test('바꾸기 전에 쓴 어제와 오늘 일기만 한 번 지우고, 지난 일기는 남긴다', async () => {

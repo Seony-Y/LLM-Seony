@@ -760,7 +760,7 @@ async function backup(env: Env, now: Date) {
   let records: unknown[] = []
   const save = async () => {
     if (!user) return
-    await env.BACKUPS.put(`${user}/${day(now)}`, JSON.stringify({ version: 1, exportedAt, records }), {
+    await env.BACKUPS.put(`${user}/${day(now)}`, JSON.stringify({ version: 1, exportedAt, account: user, records }), {
       expirationTtl: BACKUP_DAYS * 86_400,
     })
   }
