@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { useEffect, useRef, useState } from 'react'
-import { clearNotifications, exactAlarmAllowed, openExactAlarmSetting } from '../features/notify/notifications'
+import { exactAlarmAllowed, openExactAlarmSetting } from '../features/notify/notifications'
 import { exportBackup, importBackup } from '../features/records/backup'
 import { emptyTrash, setDeleted } from '../features/records/recordStore'
 import { applyUpdate, type UpdateStatus } from '../features/update/appUpdate'
@@ -8,12 +8,13 @@ import type { AssistantRecord } from '../features/records/types'
 import { serverConfigured } from '../features/records/serverRecords'
 import { countUnsent } from '../features/records/sync'
 import type { Records } from '../features/records/useRecords'
-import { requestWidgetPin, updateTodoWidget, updateWidget } from '../features/widget/roomWidget'
+import { requestWidgetPin } from '../features/widget/roomWidget'
 import type { Sync } from '../features/records/useSync'
 import { googleConfigured } from '../features/records/google'
 import { RecoveryCode } from './AccountForm'
 import { ConfirmModal } from './ConfirmModal'
 import { GoogleButton } from './GoogleButton'
+import { forgetDevice } from './device'
 import { GUIDE_PATH } from './GuidePage'
 import { LocalAi } from './LocalAi'
 import { Preferences } from './Preferences'
@@ -344,9 +345,4 @@ function Account({ sync, attempt }: AccountProps) {
       )}
     </>
   )
-}
-
-/** 다음에 이 기기를 쓰는 사람에게 앞 계정의 알림과 위젯이 남지 않게 한다. */
-async function forgetDevice() {
-  await Promise.all([clearNotifications(), updateWidget([]), updateTodoWidget([])]).catch(console.error)
 }

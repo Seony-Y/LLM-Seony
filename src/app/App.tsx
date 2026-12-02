@@ -62,6 +62,7 @@ import { RecordList, type View } from './RecordList'
 import { Onboarding } from './Onboarding'
 import { Settings } from './Settings'
 import { BondDialog } from './BondDialog'
+import { forgetDevice } from './device'
 import { useDiary } from './useDiary'
 import { useViewport } from './useViewport'
 import './app.css'
@@ -124,6 +125,11 @@ function App() {
   const [welcoming, setWelcoming] = useState(false)
   if (!sync.connected && !welcoming) setWelcoming(true)
   if (sync.connected && !sync.recoveryCode && welcoming) setWelcoming(false)
+  // 로그아웃, 탈퇴, 세션 만료 어느 쪽으로 로그인 화면에 와도 앞 계정의 알림과 위젯을 지운다.
+  const signedOut = serverConfigured && sync.ready && !sync.connected
+  useEffect(() => {
+    if (signedOut) void forgetDevice()
+  }, [signedOut])
 
   if (!sync.ready) return null
   if (serverConfigured && (!sync.connected || (welcoming && sync.recoveryCode))) return <Login sync={sync} />
