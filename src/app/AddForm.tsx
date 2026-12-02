@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { localDate } from '../features/assistant/speech'
 import { saveRecord } from '../features/records/recordStore'
-import { REPEAT_LABEL, repeatOf, seriesId } from '../features/records/repeat'
+import { REPEAT_LABEL, repeatOf, seriesId, shiftSeries } from '../features/records/repeat'
 import type { Coords } from '../features/records/serverRecords'
 import type { AssistantRecord, Repeat } from '../features/records/types'
 import { formatInputTime, nextHour } from './dates'
@@ -17,6 +17,8 @@ interface AddFormProps {
   day?: string
   /** 장소 후보를 찾을 서버 키. 없으면 이름만 적는다. */
   accessKey: string
+  /** 고치는 일정이 반복의 한 차례일 때, 반복이 처음 시작한 때. */
+  seriesStart?: string
   onSaved: (kind: AddKind) => void
   onCancel: () => void
 }
@@ -24,7 +26,7 @@ interface AddFormProps {
 const LABEL = { event: '일정', todo: '할 일', note: '기억할 것' }
 
 /** 보고 있는 탭의 기록만 추가하거나 고친다. */
-export function AddForm({ kind, editing, day, accessKey, onSaved, onCancel }: AddFormProps) {
+export function AddForm({ kind, editing, day, accessKey, seriesStart, onSaved, onCancel }: AddFormProps) {
   const first = initial(kind, editing, day)
   const [text, setText] = useState(first.text)
   const [date, setDate] = useState(first.date)
@@ -50,12 +52,14 @@ export function AddForm({ kind, editing, day, accessKey, onSaved, onCancel }: Ad
 
     setBusy(true)
     try {
-      const repeat = repeatOf(every, startsAt)
       if (kind === 'event') {
         const base = editing?.kind === 'event' ? editing.data : { note: '', remind: true }
         const where = place.trim() || undefined
         const at = where ? placeAt : undefined
-        const data = { ...base, title: value, startsAt: startsAt.toISOString(), repeat, place: where, placeAt: at }
+        // 반복의 한 차례를 고쳐도 반복이 시작한 날은 지키고, 옮긴 만큼만 반복 전체를 옮긴다.
+        const shifted = seriesStart && editing && every ? shiftSeries(seriesStart, first, startsAt) : startsAt
+        const repeat = repeatOf(every, shifted)
+        const data = { ...base, title: value, startsAt: shifted.toISOString(), repeat, place: where, placeAt: at }
         await saveRecord('event', data, editing && seriesId(editing.id))
       } else if (kind === 'todo') {
         const base = editing?.kind === 'todo' ? editing.data : { doneAt: null }
@@ -190,3 +194,4 @@ function initial(kind: AddKind, editing?: AssistantRecord<AddKind>, day?: string
   const { title, place = '', placeAt } = editing.data
   return { text: title, date: localDate(at), time: formatInputTime(at), every, place, placeAt }
 }
+

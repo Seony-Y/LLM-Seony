@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { localDate } from '../assistant/speech'
 import { database } from './db'
 import { loadRecords, saveRecord } from './recordStore'
-import { eventsBetween, expandEvents, nextDate, nextOccurrences, seriesId } from './repeat'
+import { eventsBetween, expandEvents, nextDate, nextOccurrences, seriesId, shiftSeries } from './repeat'
 import { toggleTodo } from './todoStore'
 import type { AssistantRecord, RecordData, Repeat } from './types'
 
@@ -89,4 +89,19 @@ test('달력은 정한 기간만큼 반복을 펼치고, 기간 밖의 일정은
   // 펼쳐 두는 60일을 훌쩍 넘긴 3월도 보인다.
   const march = eventsBetween([weekly, once, later], new Date(2027, 2, 1), new Date(2027, 3, 1))
   expect(march.map(({ id }) => id)).toEqual(['e@2027-03-01', 'e@2027-03-08', 'e@2027-03-15', 'e@2027-03-22', 'e@2027-03-29', 'once'])
+})
+
+test('반복의 한 차례를 고치면 반복이 시작한 날은 지키고, 옮긴 만큼만 옮긴다', () => {
+  const start = new Date(2026, 10, 2, 10).toISOString()
+  // 12월 14일 차례의 제목만 고치면 시작은 그대로다.
+  const same = shiftSeries(start, { date: '2026-12-14', time: '10:00' }, new Date(2026, 11, 14, 10))
+  expect(same.toISOString()).toBe(start)
+  // 시각만 바꾸면 시작한 날의 시각만 바뀐다.
+  expect(shiftSeries(start, { date: '2026-12-14', time: '10:00' }, new Date(2026, 11, 14, 15, 30))).toEqual(
+    new Date(2026, 10, 2, 15, 30),
+  )
+  // 하루 뒤로 옮기면 반복 전체가 하루 뒤로 간다.
+  expect(shiftSeries(start, { date: '2026-12-14', time: '10:00' }, new Date(2026, 11, 15, 10))).toEqual(
+    new Date(2026, 10, 3, 10),
+  )
 })

@@ -37,6 +37,7 @@ import { GIFTS, shownGifts } from '../features/bond/bond'
 import { searchPlaces, type Travel } from '../features/records/serverRecords'
 import { nearbyPlaces, nearbyQuery, nearbyRecord, nearbyText } from '../features/assistant/nearby'
 import { saveRecord } from '../features/records/recordStore'
+import { seriesId } from '../features/records/repeat'
 import type { AssistantRecord } from '../features/records/types'
 import { clearTalk, removeTurn, saveTurn } from '../features/records/talkStore'
 import { serverConfigured } from '../features/records/serverRecords'
@@ -781,6 +782,7 @@ ${done}` : done,
               editing={current}
               day={view === 'event' ? addDay : undefined}
               accessKey={sync.accessKey}
+              seriesStart={current?.kind === 'event' && current.data.repeat ? records.seriesStart(seriesId(current.id)) : undefined}
               onSaved={(kind) => {
                 setEditing(undefined)
                 setAddDay(undefined)
