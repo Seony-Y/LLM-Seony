@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { nearbyQuery, nearbyText } from './nearby'
+import { nearbyPlaces, nearbyQuery, nearbyRecord, nearbyText } from './nearby'
 import { parseInput } from './parseInput'
 
 test.each([
@@ -17,19 +17,22 @@ test.each(['내일 3시 회의', '오늘 날씨 어때?', '근처에 왔어', '�
   expect(nearbyQuery(text)).toBeNull()
 })
 
-test('가까운 곳은 m로, 먼 곳은 km로 적는다', () => {
+test('가까운 순으로 카드에 담고 카카오맵 가게 페이지와 길찾기를 건다', () => {
   const from = { latitude: 37.5, longitude: 127 }
-  const text = nearbyText(
-    '약국',
+  const places = nearbyPlaces(
     [
-      { name: '가까운약국', address: '서울 어딘가 1', latitude: 37.501, longitude: 127 },
       { name: '먼약국', address: '서울 어딘가 2', latitude: 37.52, longitude: 127 },
+      { name: '가까운, 약국', address: '서울 어딘가 1', latitude: 37.501, longitude: 127, url: 'https://place.map.kakao.com/1' },
     ],
     from,
   )
-  expect(text).toContain('· 가까운약국 · 110m')
-  expect(text).toContain('· 먼약국 · 2.2km')
-  expect(nearbyText('약국', [], from)).toContain('찾지 못했어요')
+  expect(places.map(({ name, away }) => `${name} ${away}`)).toEqual(['가까운, 약국 110m', '먼약국 2.2km'])
+  expect(places[0].mapUrl).toBe('https://place.map.kakao.com/1')
+  // 가게 페이지가 없으면 좌표로 지도를 연다. 이름의 쉼표는 링크 칸을 어긋나게 해서 뺀다.
+  expect(places[1].mapUrl).toBe(`https://map.kakao.com/link/map/${encodeURIComponent('먼약국')},37.52,127`)
+  expect(places[0].routeUrl).toBe(`https://map.kakao.com/link/to/${encodeURIComponent('가까운  약국')},37.501,127`)
+  expect(nearbyRecord(places[0])).toBe('가까운, 약국 · 110m · 서울 어딘가 1')
+  expect(nearbyText('약국', [])).toContain('찾지 못했어요')
 })
 
 test.each(['근처에 있는 그릭요거트 파는 곳 알려줘', '근처에 그릭요거트 파는 곳 있어?', '가까운 약국 어디 있어?'])(

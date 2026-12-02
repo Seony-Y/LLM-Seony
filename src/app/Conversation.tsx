@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Turn } from '../features/records/types'
+import type { NearbyPlace } from '../features/assistant/nearby'
 import type { Recalled } from '../features/recall/recall'
 import { ConfirmCard, type Draft } from './ConfirmCard'
 import { ConfirmModal } from './ConfirmModal'
@@ -7,6 +8,8 @@ import { formatDay } from './dates'
 
 export interface Exchange extends Turn {
   items?: Recalled[]
+  /** 근처 찾기로 찾은 가게. 누르면 카카오맵이 열린다. */
+  places?: NearbyPlace[]
   /** 모르는 말이라 다음에 할 일을 고를 수 있다. */
   unknown?: boolean
   /** 맡기는 말로 보여 되물은 것. */
@@ -98,6 +101,29 @@ export function Conversation({
                           {item.kind === 'event' ? '' : item.due ? '까지' : ' 맡김'}
                         </small>
                       </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {exchange.places && exchange.places.length > 0 && (
+                <ul className="places">
+                  {exchange.places.map((place) => (
+                    <li key={place.mapUrl}>
+                      <a href={place.mapUrl} target="_blank" rel="noreferrer">
+                        <strong>{place.name}</strong>
+                        <small>
+                          {place.away} · {place.address}
+                        </small>
+                      </a>
+                      <a
+                        className="route"
+                        href={place.routeUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`${place.name} 길찾기`}
+                      >
+                        길찾기
+                      </a>
                     </li>
                   ))}
                 </ul>

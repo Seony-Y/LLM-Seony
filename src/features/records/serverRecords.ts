@@ -142,6 +142,8 @@ export interface Coords {
 export interface PlaceOption extends Coords {
   name: string
   address: string
+  /** 카카오맵의 가게 페이지. 예전 서버는 주지 않는다. */
+  url?: string
 }
 
 /** at은 검색에서 고른 장소의 좌표. 없으면 서버가 이름으로 찾는다. */
