@@ -195,9 +195,12 @@ function Home({ records, sync, updateStatus }: HomeProps) {
   const latestState = useRef(state)
   const promptInput = useRef<HTMLInputElement>(null)
   const scene = sceneFor(state)
-  // 고치는 사이에 지워진 기록은 되살리지 않는다.
+  // 고치는 사이에 지워진 기록은 되살리지 않는다. 반복 일정은 달력에서 먼 날의 차례를 골랐을 수 있어
+  // 목록에 펼쳐진 차례가 아니라 반복이 아직 있는지로 본다.
   const current =
-    editing && editing.kind === view && [...events, ...todos, ...notes].some(({ id }) => id === editing.id)
+    editing &&
+    editing.kind === view &&
+    [...events, ...todos, ...notes].some(({ id }) => seriesId(id) === seriesId(editing.id))
       ? editing
       : undefined
   const spoken = line ?? greeting(state)
