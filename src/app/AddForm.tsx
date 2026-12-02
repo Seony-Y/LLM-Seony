@@ -45,7 +45,9 @@ export function AddForm({ kind, editing, day, accessKey, seriesStart, onSaved, o
     submit.preventDefault()
     const value = text.trim()
     if (!value) return setError('내용을 적어주세요.')
-    if (kind !== 'note' && !date) return setError('날짜를 골라주세요.')
+    // 할 일은 날짜 없이도 둘 수 있다. 반복하려면 시작할 날이 있어야 한다.
+    if (kind === 'event' && !date) return setError('날짜를 골라주세요.')
+    if (kind === 'todo' && every && !date) return setError('반복하려면 날짜를 골라주세요.')
     const startsAt = new Date(`${date}T${time}`)
     const moved = date !== first.date || time !== first.time || !editing
     if (kind === 'event' && moved && !(startsAt > new Date())) return setError('앞으로 올 시간을 골라주세요.')
@@ -63,8 +65,8 @@ export function AddForm({ kind, editing, day, accessKey, seriesStart, onSaved, o
         await saveRecord('event', data, editing && seriesId(editing.id))
       } else if (kind === 'todo') {
         const base = editing?.kind === 'todo' ? editing.data : { doneAt: null }
-        const due = repeatOf(every, new Date(`${date}T00:00`))
-        await saveRecord('todo', { ...base, title: value, dueDate: date, repeat: due }, editing?.id)
+        const due = date ? repeatOf(every, new Date(`${date}T00:00`)) : undefined
+        await saveRecord('todo', { ...base, title: value, dueDate: date || undefined, repeat: due }, editing?.id)
       } else {
         await saveRecord('note', { body: value }, editing?.id)
       }
@@ -188,7 +190,8 @@ function initial(kind: AddKind, editing?: AssistantRecord<AddKind>, day?: string
   if (editing.kind === 'note') return { ...base, text: editing.data.body }
   const every = editing.data.repeat?.every ?? ''
   if (editing.kind === 'todo') {
-    return { ...base, text: editing.data.title, date: editing.data.dueDate ?? base.date, every }
+    // 날짜 없이 맡긴 할 일은 고칠 때도 날짜를 비워 둔다.
+    return { ...base, text: editing.data.title, date: editing.data.dueDate ?? '', every }
   }
   const at = new Date(editing.data.startsAt)
   const { title, place = '', placeAt } = editing.data
