@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { getPlatformProxy } from 'wrangler'
-import worker, { type Env } from './index'
+import worker, { forgetGoogleKeys, type Env } from './index'
 
 const KEY = 'k'.repeat(40)
 const PASSWORD = 'password1'
@@ -412,6 +412,7 @@ async function fakeGoogle() {
   const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey)), kid, alg: 'RS256', use: 'sig' }
   const fetchKeys = vi.fn(async () => Response.json({ keys: [jwk] }))
   vi.stubGlobal('fetch', fetchKeys)
+  forgetGoogleKeys()
   const encode = (value: object | Uint8Array) =>
     Buffer.from(value instanceof Uint8Array ? value : JSON.stringify(value)).toString('base64url')
   return async (claims: object, header: object = { alg: 'RS256', kid }) => {
@@ -513,6 +514,23 @@ test('구글로만 가입한 계정은 구글로 확인하고 탈퇴한다', asy
     expect((await remove({ credential: await sign({ sub: 'g-other', email: 'x@example.com' }) })).status).toBe(403)
     expect((await remove({ credential: await sign({ sub: 'g-4', email: 'leave-google@example.com' }) })).status).toBe(204)
     expect(await env.DB.prepare('SELECT count(*) AS n FROM users WHERE id = ?1').bind(id).first('n')).toBe(0)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('모르는 키로 만든 구글 토큰을 계속 보내도 구글 키는 잠깐에 한 번만 다시 받고, 깨진 서명은 401이다', async () => {
+  const sign = await fakeGoogle()
+  try {
+    const fetchKeys = globalThis.fetch as unknown as { mock: { calls: unknown[] } }
+    await google(await sign({ sub: 'g-k', email: 'k@example.com' }))
+    const before = fetchKeys.mock.calls.length
+    for (let index = 0; index < 5; index += 1) {
+      expect((await google(await sign({ sub: 'g-k', email: 'k@example.com' }, { alg: 'RS256', kid: `unknown-${index}` }))).status).toBe(401)
+    }
+    expect(fetchKeys.mock.calls.length - before).toBeLessThanOrEqual(1)
+    const [head, body] = (await sign({ sub: 'g-k', email: 'k@example.com' })).split('.')
+    expect((await google(`${head}.${body}.***`)).status).toBe(401)
   } finally {
     vi.unstubAllGlobals()
   }

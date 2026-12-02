@@ -59,6 +59,8 @@ const GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs'
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com']
 /** 응답에 기한이 없을 때 구글 공개 키를 다시 받는 간격. */
 const GOOGLE_KEYS_TTL = 3600_000
+/** 모르는 kid로 구글 키를 다시 받는 가장 짧은 간격. */
+const GOOGLE_KEYS_RETRY = 60_000
 
 // 한 문장으로 처리해 중간에 실패해도 일부만 저장되지 않는다.
 // 더 최근에 수정된 값만 받아들이고, seq는 저장할 때마다 늘어난다.
@@ -92,6 +94,10 @@ export default {
     } catch (error) {
       if (error instanceof HttpError) {
         return withCors(request, Response.json({ error: error.message }, { status: error.status }))
+      }
+      // 같은 이메일로 가입이나 연결이 동시에 들어오면 확인과 저장 사이에서 겹친다.
+      if (String(error).includes('UNIQUE constraint failed')) {
+        return withCors(request, Response.json({ error: '이미 쓰고 있는 계정이에요. 다시 확인해 주세요.' }, { status: 409 }))
       }
       console.error(error)
       return withCors(request, Response.json({ error: '서버 오류입니다.' }, { status: 500 }))
@@ -292,16 +298,24 @@ interface GoogleKey extends JsonWebKey {
   kid: string
 }
 
-let googleKeys: { keys: GoogleKey[]; until: number } | null = null
+let googleKeys: { keys: GoogleKey[]; at: number; until: number } | null = null
+
+/** 기억한 구글 공개 키를 잊는다. 테스트가 키를 바꿀 때 쓴다. */
+export function forgetGoogleKeys() {
+  googleKeys = null
+}
 
 /** 구글 공개 키. 응답의 max-age 동안 같은 isolate에서 다시 쓴다. */
 async function fetchGoogleKeys(refresh = false) {
-  if (!refresh && googleKeys && googleKeys.until > Date.now()) return googleKeys.keys
+  // 없는 kid를 넣은 토큰을 계속 보내도 구글에 매번 묻지 않게, 새로 받는 것은 잠깐에 한 번만 한다.
+  const fresh = googleKeys && googleKeys.until > Date.now()
+  const justFetched = googleKeys && Date.now() - googleKeys.at < GOOGLE_KEYS_RETRY
+  if (googleKeys && (refresh ? justFetched : fresh)) return googleKeys.keys
   const response = await fetch(GOOGLE_KEYS).catch(() => null)
   if (!response?.ok) throw new HttpError(502, '지금은 구글 로그인을 확인하지 못합니다.')
   const maxAge = Number(response.headers.get('Cache-Control')?.match(/max-age=(\d+)/)?.[1])
   const { keys } = (await response.json()) as { keys: GoogleKey[] }
-  googleKeys = { keys, until: Date.now() + (maxAge > 0 ? maxAge * 1000 : GOOGLE_KEYS_TTL) }
+  googleKeys = { keys, at: Date.now(), until: Date.now() + (maxAge > 0 ? maxAge * 1000 : GOOGLE_KEYS_TTL) }
   return keys
 }
 
@@ -320,6 +334,12 @@ async function verifyGoogle(credential: unknown, env: Env): Promise<{ sub: strin
     throw invalid
   }
   if (header.alg !== 'RS256') throw invalid
+  let signature: Uint8Array
+  try {
+    signature = fromBase64url(parts[2])
+  } catch {
+    throw invalid
+  }
   // 구글이 키를 바꾼 직후라면 한 번 새로 받는다.
   const jwk =
     (await fetchGoogleKeys()).find(({ kid }) => kid === header.kid) ??
@@ -327,7 +347,7 @@ async function verifyGoogle(credential: unknown, env: Env): Promise<{ sub: strin
   if (!jwk) throw invalid
   const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify'])
   const signed = new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
-  if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, fromBase64url(parts[2]), signed))) throw invalid
+  if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, signed))) throw invalid
 
   const now = Date.now()
   const valid =
