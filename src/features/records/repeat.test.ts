@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { localDate } from '../assistant/speech'
 import { database } from './db'
 import { loadRecords, saveRecord } from './recordStore'
-import { eventsBetween, expandEvents, nextDate, nextOccurrences, seriesId, shiftSeries } from './repeat'
+import { eventsBetween, expandEvents, nextDate, nextOccurrences, seriesId, shiftSeries, shiftSkip } from './repeat'
 import { toggleTodo } from './todoStore'
 import type { AssistantRecord, RecordData, Repeat } from './types'
 
@@ -104,4 +104,9 @@ test('반복의 한 차례를 고치면 반복이 시작한 날은 지키고, �
   expect(shiftSeries(start, { date: '2026-12-14', time: '10:00' }, new Date(2026, 11, 15, 10))).toEqual(
     new Date(2026, 10, 3, 10),
   )
+})
+
+test('반복을 옮긴 만큼 건너뛴 날도 옮긴다', () => {
+  expect(shiftSkip(['2026-12-14', '2026-12-31'], 1)).toEqual(['2026-12-15', '2027-01-01'])
+  expect(shiftSkip(['2026-03-01'], -1)).toEqual(['2026-02-28'])
 })

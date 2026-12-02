@@ -91,9 +91,21 @@ export function nextOccurrences(events: EventRecord[], now: Date): EventRecord[]
 /** 고친 차례가 원래 차례에서 옮겨진 만큼 반복의 시작도 옮긴다. 날짜는 날 단위로, 시각은 고친 시각으로. */
 export function shiftSeries(seriesStart: string, before: { date: string; time: string }, after: Date): Date {
   const start = new Date(seriesStart)
-  const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-  const days = Math.round((day(after) - Date.parse(`${before.date}T00:00`)) / (24 * 60 * 60 * 1000))
-  const moved = new Date(start.getFullYear(), start.getMonth(), start.getDate() + days)
+  const moved = new Date(start.getFullYear(), start.getMonth(), start.getDate() + daysMoved(before.date, after))
   moved.setHours(after.getHours(), after.getMinutes(), 0, 0)
   return moved
+}
+
+/** 고친 차례가 원래 날(before)에서 며칠 옮겨졌는지. */
+export function daysMoved(before: string, after: Date): number {
+  const day = new Date(after.getFullYear(), after.getMonth(), after.getDate()).getTime()
+  return Math.round((day - Date.parse(`${before}T00:00`)) / (24 * 60 * 60 * 1000))
+}
+
+/** 반복을 옮긴 만큼 건너뛴 날도 옮겨, 지웠던 차례가 다시 나타나지 않게 한다. */
+export function shiftSkip(skip: string[], days: number): string[] {
+  return skip.map((date) => {
+    const [year, month, day] = date.split('-').map(Number)
+    return localDate(new Date(year, month - 1, day + days))
+  })
 }

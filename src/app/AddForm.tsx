@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { localDate } from '../features/assistant/speech'
 import { saveRecord } from '../features/records/recordStore'
-import { REPEAT_LABEL, repeatOf, seriesId, shiftSeries } from '../features/records/repeat'
+import { daysMoved, REPEAT_LABEL, repeatOf, seriesId, shiftSeries, shiftSkip } from '../features/records/repeat'
 import type { Coords } from '../features/records/serverRecords'
 import type { AssistantRecord, Repeat } from '../features/records/types'
 import { formatInputTime, nextHour } from './dates'
@@ -59,9 +59,13 @@ export function AddForm({ kind, editing, day, accessKey, seriesStart, onSaved, o
         const where = place.trim() || undefined
         const at = where ? placeAt : undefined
         // 반복의 한 차례를 고쳐도 반복이 시작한 날은 지키고, 옮긴 만큼만 반복 전체를 옮긴다.
-        const shifted = seriesStart && editing && every ? shiftSeries(seriesStart, first, startsAt) : startsAt
+        const series = Boolean(seriesStart && editing && every)
+        const shifted = series ? shiftSeries(seriesStart!, first, startsAt) : startsAt
         const repeat = repeatOf(every, shifted)
-        const data = { ...base, title: value, startsAt: shifted.toISOString(), repeat, place: where, placeAt: at }
+        const moved = series ? daysMoved(first.date, startsAt) : 0
+        const kept = 'skip' in base ? base.skip : undefined
+        const skip = kept && moved ? shiftSkip(kept, moved) : kept
+        const data = { ...base, title: value, startsAt: shifted.toISOString(), repeat, skip, place: where, placeAt: at }
         await saveRecord('event', data, editing && seriesId(editing.id))
       } else if (kind === 'todo') {
         const base = editing?.kind === 'todo' ? editing.data : { doneAt: null }
