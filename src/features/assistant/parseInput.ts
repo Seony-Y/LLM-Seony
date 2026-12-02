@@ -212,8 +212,8 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
     startsAt.setDate(now.getDate() + offset)
   }
   if (day) rest = rest.replace(day[0], ' ')
-  // 밤 12시~4시는 다음 날 새벽을 뜻한다.
-  if (period === '밤' && hour < 5) startsAt.setDate(startsAt.getDate() + 1)
+  // 밤 12시~4시는 다음 날 새벽을 뜻한다. 이미 자정을 넘긴 새벽에 말했으면 오늘 새벽이다.
+  if (period === '밤' && hour < 5 && (day || now.getHours() >= 5)) startsAt.setDate(startsAt.getDate() + 1)
   startsAt.setHours(hour, minute, 0, 0)
 
   // 반복 일정은 지금 몇 시에 말했는지와 상관없이 말한 시각을 지킨다.

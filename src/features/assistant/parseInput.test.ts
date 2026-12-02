@@ -160,3 +160,14 @@ test.each(['10분 뒤에 엄마한테 전화해줘', '2시에 팀장님께 카�
 test('때를 말하지 않으면 바로 건다', () => {
   expect(parseInput('엄마한테 전화해줘', now)).toEqual({ type: 'call', recipient: '엄마' })
 })
+
+test('자정을 넘긴 새벽에 말한 "밤 3시"는 오늘 새벽 3시다', () => {
+  const late = new Date(2026, 10, 25, 1, 0)
+  const parsed = parseInput('밤 3시 알람', late)
+  if (parsed.type !== 'event') throw new Error(parsed.type)
+  expect(`${localDate(parsed.startsAt)} ${parsed.startsAt.getHours()}`).toBe('2026-11-25 3')
+  // 저녁에 말한 "밤 3시"는 다음 날 새벽이다.
+  const evening = parseInput('밤 3시 알람', new Date(2026, 10, 24, 22, 0))
+  if (evening.type !== 'event') throw new Error(evening.type)
+  expect(`${localDate(evening.startsAt)} ${evening.startsAt.getHours()}`).toBe('2026-11-25 3')
+})
