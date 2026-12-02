@@ -761,15 +761,33 @@
   line-height: 1.35;
 }
 
+.place-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+
 .places strong {
-  display: block;
   font-size: 15px;
   font-weight: 600;
 }
 
+.places .away {
+  color: var(--action);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .panel .replied .places small {
-  font-size: 13px;
-  line-height: 1.4;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: normal;
+}
+
+.places .word {
+  white-space: nowrap;
 }
 
 .places .route {
