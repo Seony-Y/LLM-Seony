@@ -130,8 +130,10 @@ export function Settings({ records, sync, open, updateStatus, onClose, onOnboard
               type="file"
               accept="application/json,.json"
               onChange={(event) => {
-                const { files } = event.target
-                void attempt(() => restore(files?.[0]))
+                const file = event.target.files?.[0]
+                // 같은 파일을 다시 골라도 바뀐 것으로 알도록 비운다.
+                event.target.value = ''
+                void attempt(() => restore(file))
               }}
             />
           </label>
