@@ -51,7 +51,8 @@ class LocalLlmPlugin : Plugin() {
                     it is InferenceEngine.State.ModelReady ||
                     it is InferenceEngine.State.Error
             }) {
-                is InferenceEngine.State.Error -> throw state.exception
+                // 엔진은 한 번 오류가 나면 앱이 다시 켜질 때까지 되돌릴 수 없다. 사용 방법에도 적어 두었다.
+                is InferenceEngine.State.Error -> throw IllegalStateException(BROKEN, state.exception)
                 is InferenceEngine.State.ModelReady -> return@async
                 else -> Unit
             }
@@ -146,7 +147,8 @@ class LocalLlmPlugin : Plugin() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                call.reject(error.message ?: "폰 AI가 대답하지 못했어요.", error)
+                val broken = ::engine.isInitialized && engine.state.value is InferenceEngine.State.Error
+                call.reject(if (broken) BROKEN else error.message ?: "폰 AI가 대답하지 못했어요.", error)
             }
         }
     }
@@ -271,6 +273,7 @@ class LocalLlmPlugin : Plugin() {
 
     companion object {
         private const val MODEL_FILE = "qwen3-1.7b-q4.gguf"
+        private const val BROKEN = "폰 AI에 문제가 생겼어요. 최근 앱 목록에서 앱을 완전히 껐다가 다시 켜 주세요."
         /** 앱에 넣지 않았을 때 받는 모델. Qwen3 1.7B를 unsloth가 Q4_K_M으로 줄인 것, Apache 2.0. */
         private const val MODEL_URL = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
         private const val MODEL_BYTES = 1_107_409_472L
