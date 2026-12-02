@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Scene } from '../assistant/speech'
 import type { Sky } from '../online/weather'
+import { assistantColor } from './colors'
 import { createBurst, heartGeometry } from './burst'
 
 export type RoomTarget = 'assistant' | 'diary' | 'event' | 'note' | 'todo' | 'weather'
@@ -10,6 +11,8 @@ export interface Diorama {
   setSky(sky: Sky): void
   /** 물건마다 방에 보일지. */
   setGifts(shown: boolean[]): void
+  /** 비서 몸 색. ASSISTANT_COLORS의 id. */
+  setColor(id: string | undefined): void
   hop(): void
   celebrate(): void
   /** 고른 기록에 맞는 소품을 가리킨다. animate면 소품이 한 번 반응한다. */
@@ -151,14 +154,17 @@ function buildIsland(parent: THREE.Object3D) {
 function buildAssistant(parent: THREE.Object3D) {
   const root = group([0, 0.2, 0.1], parent)
   const body = group([0, 0, 0], root)
-  const skin = material('#bfdc8c', 0.42, {
+  const { skin: skinColor, sheen, belly: bellyColor, feet: feetColor } = assistantColor(undefined)
+  const skin = material(skinColor, 0.42, {
     clearcoat: 0.35,
     clearcoatRoughness: 0.5,
     sheen: 1,
-    sheenColor: new THREE.Color('#f4ffd0'),
+    sheenColor: new THREE.Color(sheen),
   })
   mesh(lathe([[0, 0], [0.5, 0.02], [0.78, 0.18], [0.86, 0.5], [0.76, 0.9], [0.55, 1.22], [0.3, 1.42], [0, 1.5]]), skin, [0, 0, 0], body)
-  mesh(sphere(0.5), material('#eaf5c9'), [0, 0.46, 0.44], body).scale.set(1, 0.82, 0.84)
+  const belly = material(bellyColor)
+  const feet = material(feetColor, 0.55)
+  mesh(sphere(0.5), belly, [0, 0.46, 0.44], body).scale.set(1, 0.82, 0.84)
 
   const dark = material('#1c2a2e', 0.12, { clearcoat: 1 })
   const shine = new THREE.MeshBasicMaterial({ color: '#fff' })
@@ -168,7 +174,7 @@ function buildAssistant(parent: THREE.Object3D) {
     const arm = mesh(sphere(0.17), skin, [side * 0.8, 0.56, 0.22], body)
     arm.scale.set(0.8, 1.35, 0.85)
 
-    mesh(sphere(0.2), material('#a6c877', 0.55), [side * 0.34, 0.07, 0.5], body).scale.set(1.1, 0.55, 1.25)
+    mesh(sphere(0.2), feet, [side * 0.34, 0.07, 0.5], body).scale.set(1.1, 0.55, 1.25)
 
     const eye = group([side * 0.29, 0.97, 0.66], eyes)
     eye.rotation.y = side * 0.34
@@ -218,7 +224,7 @@ function buildAssistant(parent: THREE.Object3D) {
   mesh(canopy, material('#e98a6c', 0.6, { side: THREE.DoubleSide }), [0, 0.05, 0], umbrella)
   mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 12), material('#f6e9dc'), [0.82, 0.35, 0.22], umbrella)
 
-  return { root, body, arms, eyes, closedEyes, sprout, umbrella }
+  return { root, body, arms, eyes, closedEyes, sprout, umbrella, surfaces: { skin, belly, feet } }
 }
 
 function buildProps(parent: THREE.Object3D) {
@@ -702,6 +708,15 @@ export function createDiorama(
     setSky,
     setGifts(next) {
       shown = next
+      render()
+    },
+    setColor(id) {
+      const color = assistantColor(id)
+      const { skin, belly, feet } = assistant.surfaces
+      skin.color.set(color.skin)
+      skin.sheenColor.set(color.sheen)
+      belly.color.set(color.belly)
+      feet.color.set(color.feet)
       render()
     },
     hop: () => play('assistant'),

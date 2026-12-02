@@ -50,17 +50,40 @@
   pointer-events: auto;
 }
 
+/* 아이콘의 오른쪽 끝을 아래 카드의 오른쪽 끝에 맞춘다. 버튼 안 여백 12px만큼 밖으로 뺀다. */
 .gear {
   position: absolute;
   z-index: 1;
   top: 4px;
-  right: 0;
+  right: -12px;
   display: grid;
   width: 48px;
   height: 48px;
   place-items: center;
   border-radius: 50%;
   color: var(--soft);
+}
+
+/* 설정 바로 왼쪽에 나란히 둔다. */
+.bond-open {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 24px;
+  display: grid;
+  width: 40px;
+  height: 48px;
+  place-items: center;
+  border-radius: 50%;
+  color: #e98a80;
+}
+
+.bond-open svg {
+  fill: currentColor;
+  fill-opacity: 0.25;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
 }
 
 .dot {
@@ -74,10 +97,15 @@
 }
 
 @media (min-width: 861px) {
-  .gear {
+  .gear,
+  .bond-open {
     position: fixed;
     top: 24px;
-    right: max(16px, calc((100vw - 1280px) / 2));
+    right: calc(max(16px, calc((100vw - 1280px) / 2)) - 12px);
+  }
+
+  .bond-open {
+    right: calc(max(16px, calc((100vw - 1280px) / 2)) + 24px);
   }
 }
 
@@ -497,7 +525,7 @@
 .check {
   display: grid;
   flex: none;
-  width: 44px;
+  width: 40px;
   height: 44px;
   margin-left: -10px;
   margin-right: -12px;
@@ -618,7 +646,7 @@
 
 .remove {
   flex: none;
-  width: 44px;
+  width: 40px;
   height: 44px;
   margin-right: -12px;
   color: var(--panel-soft);
@@ -784,7 +812,7 @@
 }
 
 .calendar header button {
-  width: 44px;
+  width: 40px;
   height: 44px;
   font-size: 24px;
 }
@@ -970,7 +998,7 @@
 }
 
 .diary-history header button {
-  width: 44px;
+  width: 40px;
   height: 44px;
   font-size: 24px;
 }
@@ -1250,26 +1278,35 @@
 }
 
 .settings header button {
-  width: 44px;
+  width: 40px;
   height: 44px;
   margin-right: -10px;
   font-size: 24px;
 }
 
-.bond {
-  margin-bottom: 16px;
-}
-
-.bond p {
+.bond .bond-level {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
   justify-content: space-between;
   color: var(--panel-ink);
-  font-size: 16px;
+  font-size: 18px;
 }
 
-.bond small {
+.bond .bond-level small {
   color: var(--panel-soft);
   font-size: 14px;
+}
+
+.bond-hint {
+  margin-top: 8px;
+}
+
+.bond h3 {
+  margin-top: 22px;
+  color: var(--panel-ink);
+  font-size: 15px;
 }
 
 .bond progress {
@@ -1297,21 +1334,58 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
+.colors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.colors button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 2px solid transparent;
+  border-radius: 18px;
+  color: var(--panel-ink);
+  font-size: 14px;
+  background: var(--field);
+}
+
+.colors i {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  box-shadow: inset 0 -2px 4px #0000001f;
+}
+
+.colors button[aria-pressed='true'] {
+  border-color: var(--action);
+}
+
+.settings .colors li,
 .settings .gifts li {
   display: block;
   min-height: 0;
   border: 0;
 }
 
+/* 설명이 두 줄로 꺾여도 칸 크기가 같게 줄 높이를 채우고, 아이콘은 위에 맞춘다. */
 .gifts button {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
   width: 100%;
+  height: 100%;
   min-height: 92px;
   padding: 10px 4px 8px;
   border: 2px solid transparent;
@@ -1538,6 +1612,25 @@
     inset: 0 0 auto;
   }
 
+  /* 설정과 친밀도 버튼은 날씨 줄에만 두어 큰 글씨와 겹치지 않게 한다. */
+  /* 곳 이름이 길면 버튼 앞에서 줄을 바꾼다. */
+  .weather {
+    min-height: 40px;
+    padding-right: 80px;
+    text-align: left;
+  }
+
+  .gear,
+  .bond-open {
+    top: -4px;
+    height: 44px;
+  }
+
+  .speech h1 {
+    font-size: 26px;
+    line-height: 1.22;
+  }
+
   .speech p {
     margin-top: 6px;
     font-size: 16px;
@@ -1648,4 +1741,60 @@
   width: 100%;
   height: 8px;
   accent-color: var(--action);
+}
+
+/* 고르는 목록을 앱 카드처럼 보이게 한다. 지원하지 않는 브라우저는 기본 목록을 쓴다. */
+@supports (appearance: base-select) {
+  select,
+  .fields select,
+  .card select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  /* 고른 글자를 가운데 높이에 둔다. */
+  select {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* 화살표는 위에서 직접 그린다. */
+  select::picker-icon {
+    display: none;
+  }
+
+  ::picker(select) {
+    margin-block: 6px;
+    padding: 6px;
+    border: 0;
+    border-radius: 20px;
+    color: var(--panel-ink);
+    background: linear-gradient(var(--panel), var(--panel)), var(--field);
+    box-shadow: 0 18px 40px -16px #20243a66;
+  }
+
+  option {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: 14px;
+    font-size: 15px;
+    cursor: pointer;
+  }
+
+  option::checkmark {
+    display: none;
+  }
+
+  option:is(:hover, :focus-visible) {
+    outline: none;
+    background: var(--field);
+  }
+
+  option:checked {
+    color: var(--action);
+    background: var(--field);
+    font-weight: 600;
+  }
 }

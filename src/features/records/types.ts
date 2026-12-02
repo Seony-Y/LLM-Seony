@@ -40,6 +40,8 @@ export interface RecordData {
     briefing: boolean
     todoReminder: boolean
     hiddenGifts?: string[]
+    /** 비서 몸 색. ASSISTANT_COLORS의 id. */
+    color?: string
     visits?: string[]
   }
 }

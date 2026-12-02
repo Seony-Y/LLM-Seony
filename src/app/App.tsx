@@ -58,6 +58,7 @@ import { Login } from './Login'
 import { RecordList, type View } from './RecordList'
 import { Onboarding } from './Onboarding'
 import { Settings } from './Settings'
+import { BondDialog } from './BondDialog'
 import { useDiary } from './useDiary'
 import { useViewport } from './useViewport'
 import './app.css'
@@ -156,6 +157,8 @@ function Home({ records, sync, updateStatus }: HomeProps) {
   /** 달력에서 고른, 일정을 추가할 날. */
   const [addDay, setAddDay] = useState<string>()
   const [localAi, setLocalAi] = useState(false)
+  const [bondOpen, setBondOpen] = useState(false)
+  const closeBond = useCallback(() => setBondOpen(false), [])
   const closeSettings = useCallback(() => {
     setSettingsOpen(false)
     // 설정을 닫은 사이에 폰 AI를 다 받았을 수 있다.
@@ -616,7 +619,19 @@ ${done}` : done,
           </svg>
           {needsAttention && <i className="dot" />}
         </button>
-        <Room scene={scene} sky={weather?.sky ?? 'cloud'} gifts={gifts} onGift={tapGift} hops={hops} cheers={cheers} focus={focus} onTap={tapRoom} />
+        <button
+          className="bond-open"
+          type="button"
+          aria-label={`친밀도, ${bond.name}`}
+          aria-haspopup="dialog"
+          onClick={() => setBondOpen(true)}
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24">
+            <path d="M12 21s-9-5.3-9-11.6A4.9 4.9 0 0112 6.6a4.9 4.9 0 019 2.8C21 15.7 12 21 12 21z" />
+          </svg>
+        </button>
+        {bondOpen && <BondDialog settings={settings} bond={bond} onClose={closeBond} />}
+        <Room scene={scene} sky={weather?.sky ?? 'cloud'} gifts={gifts} color={settings.color} onGift={tapGift} hops={hops} cheers={cheers} focus={focus} onTap={tapRoom} />
       </section>
 
       <section className={raised ? 'panel raised' : 'panel'}>
