@@ -138,7 +138,8 @@ function weatherAnswer(text: string, weather: TodayWeather, now: Date): string {
   }
   const { title, body } = weatherLine(weather, now)
   const today = days.find((item) => item.date === localDate(now))
-  return today ? `${title} 오늘은 ${today.low}°에서 ${today.high}°예요. ${body}` : `${title} ${body}`
+  const place = weather.place ? `${weather.place}, ` : ''
+  return today ? `${place}${title} 오늘은 ${today.low}°에서 ${today.high}°예요. ${body}` : `${place}${title} ${body}`
 }
 
 function same(text: string): Answer {

@@ -8,6 +8,8 @@ interface RoomProps {
   sky: Sky
   /** 물건마다 방에 보일지. */
   gifts: boolean[]
+  /** 비서 몸 색 id. */
+  color: string | undefined
   hops: number
   cheers: number
   /** 고른 기록. count가 바뀔 때마다 소품이 반응한다. */
@@ -17,7 +19,7 @@ interface RoomProps {
   onGift: (index: number) => void
 }
 
-export function Room({ scene, sky, gifts, hops, cheers, focus, onTap, onGift }: RoomProps) {
+export function Room({ scene, sky, gifts, color, hops, cheers, focus, onTap, onGift }: RoomProps) {
   const container = useRef<HTMLDivElement>(null)
   const tapHandler = useRef(onTap)
   const giftHandler = useRef(onGift)
@@ -64,6 +66,10 @@ export function Room({ scene, sky, gifts, hops, cheers, focus, onTap, onGift }: 
   useEffect(() => {
     diorama?.setGifts(gifts)
   }, [diorama, gifts])
+
+  useEffect(() => {
+    diorama?.setColor(color)
+  }, [diorama, color])
 
   useEffect(() => {
     if (hops) diorama?.hop()

@@ -23,8 +23,9 @@ export function Preferences({ settings, onSaved }: PreferencesProps) {
     event.preventDefault()
     const next = {
       ...draft,
-      // 창을 연 뒤에 고른 방의 물건은 그대로 둔다.
+      // 친밀도 창에서 고른 방의 물건과 색은 그대로 둔다.
       hiddenGifts: settings.hiddenGifts,
+      color: settings.color,
       assistantName: draft.assistantName.trim(),
       userName: draft.userName.trim(),
     }

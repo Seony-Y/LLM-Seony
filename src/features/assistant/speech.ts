@@ -157,10 +157,11 @@ export function weatherSummary({ place, sky, temperature }: TodayWeather, now: D
   return [place, formatTime(now), `${SKY_NAMES[sky]} ${temperature}°`].filter(Boolean).join(' · ')
 }
 
-export function weatherLine({ place, sky, temperature, rainAt }: TodayWeather, now: Date): Line {
+export function weatherLine({ sky, temperature, rainAt }: TodayWeather, now: Date): Line {
   const later = rainAt && rainAt > now && sky !== 'rain'
   return {
-    title: `${place ? `${place}, ` : ''}지금 ${temperature}°. ${SKY_WORDS[sky]}.`,
+    // 큰 글씨가 한 줄에 들어가도록 곳 이름은 날씨 줄에만 둔다.
+    title: `지금 ${temperature}°, ${SKY_WORDS[sky]}.`,
     body: later ? `${formatTime(rainAt)}부터 비 온대요. 우산 챙겨요.` : '나갈 때 참고해요.',
   }
 }
