@@ -20,6 +20,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -34,16 +36,23 @@ class LocalLlmPlugin : Plugin() {
     private var ready: Deferred<Unit>? = null
     private var download: Job? = null
     @Volatile private var received = 0L
+    /** 엔진은 한 번에 하나만 답할 수 있어, 겹친 질문은 차례로 답한다. */
+    private val chatLock = Mutex()
 
     /** 모델을 처음 쓸 때 한 번 올린다. 모델이 없어 실패했으면 내려받은 뒤 다시 올린다. */
+    @Synchronized
     private fun prepare(): Deferred<Unit> {
         ready?.let { if (!it.isCompleted || it.getCompletionExceptionOrNull() == null) return it }
         return scope.async {
             if (!::engine.isInitialized) engine = AiChat.getInferenceEngine(context)
+            // 엔진은 앱 안에 하나뿐이라 화면이 다시 만들어져도 그대로 남는다. 이미 올린 모델은 다시 쓴다.
             when (val state = engine.state.first {
-                it is InferenceEngine.State.Initialized || it is InferenceEngine.State.Error
+                it is InferenceEngine.State.Initialized ||
+                    it is InferenceEngine.State.ModelReady ||
+                    it is InferenceEngine.State.Error
             }) {
                 is InferenceEngine.State.Error -> throw state.exception
+                is InferenceEngine.State.ModelReady -> return@async
                 else -> Unit
             }
 
@@ -114,18 +123,20 @@ class LocalLlmPlugin : Plugin() {
     fun chat(call: PluginCall) {
         val prompt = call.getString("prompt")?.trim()
         if (prompt.isNullOrEmpty()) {
-            call.reject("A prompt is required")
+            call.reject("물어볼 말이 비어 있어요.")
             return
         }
 
         scope.async {
             try {
-                prepare().await()
-                val text = engine.sendUserPrompt(prompt, 512).toList().joinToString("").trim()
-                if (text.isEmpty()) error("The local model returned no text")
+                val text = chatLock.withLock {
+                    prepare().await()
+                    engine.sendUserPrompt(prompt, 512).toList().joinToString("").trim()
+                }
+                if (text.isEmpty()) error("폰 AI가 대답을 만들지 못했어요. 다시 물어봐 주세요.")
                 call.resolve(JSObject().put("text", text))
             } catch (error: Exception) {
-                call.reject(error.message ?: "Local inference failed", error)
+                call.reject(error.message ?: "폰 AI가 대답하지 못했어요.", error)
             }
         }
     }
@@ -228,7 +239,8 @@ class LocalLlmPlugin : Plugin() {
     private fun gigabytes(bytes: Long) = "%.1f".format(bytes / 1_000_000_000.0)
 
     override fun handleOnDestroy() {
-        if (::engine.isInitialized) engine.destroy()
+        // engine.destroy()는 앱 안에 하나뿐인 엔진을 다시 쓸 수 없게 만들어, 화면이 다시 만들어진 뒤
+        // 폰 AI가 영영 답하지 않았다. 엔진과 올린 모델은 앱이 끝날 때까지 두고 다음 화면이 이어 쓴다.
         scope.cancel()
         super.handleOnDestroy()
     }
