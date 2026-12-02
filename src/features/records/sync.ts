@@ -19,6 +19,11 @@ export interface RemoteRecords {
 }
 
 const PUSH_ROWS = 100
+/**
+ * 로그아웃한 기기의 serverId. 로그아웃한 뒤 늦게 도착한 대화 답이나 동기화가 기록을 남겨도
+ * 다음 로그인 때 "계정 없이 쓰던 기록"으로 보지 않고 지워, 다른 계정으로 올라가지 않게 한다.
+ */
+const SIGNED_OUT = 'signed-out'
 
 /**
  * 로그인할 때 부른다. 계정 없이 쓰던 기록은 이 계정으로 올리고,
@@ -51,7 +56,8 @@ export async function forgetAccount(): Promise<void> {
   const transaction = (await database).transaction(['records', 'meta'], 'readwrite')
   await transaction.objectStore('records').clear()
   const meta = transaction.objectStore('meta')
-  for (const key of ['serverId', 'cursor', 'lastSyncedAt', 'accessKey', 'email']) await meta.delete(key)
+  for (const key of ['cursor', 'lastSyncedAt', 'accessKey', 'email']) await meta.delete(key)
+  await meta.put(SIGNED_OUT, 'serverId')
   await transaction.done
   notifyRecords()
 }

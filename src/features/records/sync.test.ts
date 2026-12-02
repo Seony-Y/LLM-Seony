@@ -166,8 +166,24 @@ test('로그아웃하면 기록과 로그인 정보를 지우고, 보내지 못�
   await forgetAccount()
   expect(await loadRecords()).toHaveLength(0)
   expect(await db.get('meta', 'accessKey')).toBeUndefined()
-  expect(await db.get('meta', 'serverId')).toBeUndefined()
+  expect(await db.get('meta', 'serverId')).not.toBe('me')
   expect(await db.get('meta', 'deviceId')).toBe('device')
+})
+
+test('로그아웃한 뒤 늦게 저장된 기록은 다음에 로그인한 계정으로 올리지 않는다', async () => {
+  await forgetAccount()
+  // 로그아웃 직전에 보낸 질문의 답이 늦게 와서 저장된 경우.
+  await saveRecord('todo', { title: '앞 사람의 대화', doneAt: null }, 'a')
+  const { remote, rows } = fakeServer()
+  await linkAccount('other')
+  await syncRecords(remote, 'other')
+  expect(rows.size).toBe(0)
+  expect(await loadRecords()).toHaveLength(0)
+})
+
+test('로그아웃한 뒤에는 늦게 끝난 동기화도 기록을 올리지 않는다', async () => {
+  await forgetAccount()
+  await expect(syncRecords(fakeServer().remote, 'me')).rejects.toThrow()
 })
 
 test('여러 쪽이어도 모두 내려받는다', async () => {
