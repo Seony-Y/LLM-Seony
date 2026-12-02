@@ -105,6 +105,21 @@ test('로그인을 계속 틀리면 잠시 막는다', async () => {
   expect((await attempt(PASSWORD)).status).toBe(429)
 })
 
+test('맞게 로그인한 것은 실패로 세지 않고, 동시에 보낸 실패도 한도 안에서만 받는다', async () => {
+  await signup('busy@example.com')
+  const attempt = (password: string) => auth('login', { email: 'busy@example.com', password })
+  for (let index = 0; index < 12; index += 1) expect((await attempt(PASSWORD)).status).toBe(200)
+  const statuses = await Promise.all(Array.from({ length: 20 }, () => attempt('wrong-password')))
+  expect(statuses.filter(({ status }) => status === 401).length).toBeLessThanOrEqual(10)
+})
+
+test('복구를 틀린 것은 로그인을 막지 않는다', async () => {
+  await signup('mine@example.com')
+  const recover = () => auth('recover', { email: 'mine@example.com', password: 'new-password', code: 'AAAA-BBBB-CCCC-DDDD' })
+  for (let index = 0; index < 10; index += 1) expect((await recover()).status).toBe(401)
+  expect((await auth('login', { email: 'mine@example.com', password: PASSWORD })).status).toBe(200)
+})
+
 test('계정마다 기록이 나뉘고, 같은 id여도 서로 덮지 않는다', async () => {
   const other = (await signup('other@example.com')).token
   await push(row('settings', '내 설정', '2026-01-01T00:00:00Z'))

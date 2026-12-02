@@ -37,8 +37,11 @@ const MAX_PASSWORD = 200
 const MAX_EMAIL = 254
 // Workers의 PBKDF2가 허용하는 최대 반복 횟수다.
 const PBKDF2_ROUNDS = 100_000
+/** 한 곳에서 한 계정에 틀릴 수 있는 횟수. 남이 다른 곳에서 틀려도 내 로그인은 막히지 않는다. */
 const LOGIN_FAILS_PER_EMAIL = 10
 const LOGIN_FAILS_PER_IP = 50
+/** 여러 곳에서 나눠 한 계정을 노리는 것을 막는다. */
+const LOGIN_FAILS_PER_ACCOUNT = 100
 const SIGNUPS_PER_IP = 10
 const CHATS_PER_DAY = 500
 const PLACES_PER_DAY = 500
@@ -355,19 +358,16 @@ function readRecoveryCode(value: unknown) {
 /** 복구 코드로 새 비밀번호를 정한다. 쓴 코드는 바꾸고 모든 기기를 로그아웃시킨다. */
 async function recover(request: Request, env: Env) {
   const { email, password, code } = await readCredentials(request)
-  const hour = new Date().toISOString().slice(0, 13)
-  const counters = [`login:${email}`, `login-ip:${clientIp(request)}`]
-  await checkLimit(env, counters[0], hour, LOGIN_FAILS_PER_EMAIL)
-  await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
+  const succeeded = await holdAttempt(env, request, 'recover', email)
   const found = await env.DB.prepare('SELECT id, recovery FROM users WHERE email = ?1')
     .bind(email)
     .first<{ id: string; recovery: string | null }>()
   const given = readRecoveryCode(code)
   const encoder = new TextEncoder()
   if (!found?.recovery || !given || !sameBytes(encoder.encode(await hash(given)), encoder.encode(found.recovery))) {
-    for (const name of counters) await spend(env, name, hour, Infinity)
     throw new HttpError(401, '이메일이나 복구 코드가 맞지 않습니다.')
   }
+  await succeeded()
   const recovery = recoveryCode()
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET password = ?1, recovery = ?2 WHERE id = ?3').bind(
@@ -391,19 +391,14 @@ async function renewRecovery(request: Request, user: string, env: Env) {
 
 async function login(request: Request, env: Env) {
   const { email, password } = await readCredentials(request)
-  const hour = new Date().toISOString().slice(0, 13)
-  const counters = [`login:${email}`, `login-ip:${clientIp(request)}`]
-  await checkLimit(env, counters[0], hour, LOGIN_FAILS_PER_EMAIL)
-  await checkLimit(env, counters[1], hour, LOGIN_FAILS_PER_IP)
+  const succeeded = await holdAttempt(env, request, 'login', email)
   const found = await env.DB.prepare('SELECT id, password FROM users WHERE email = ?1')
     .bind(email)
     .first<{ id: string; password: string | null }>()
   // 없는 이메일이나 구글로만 가입한 계정도 같은 시간이 걸리게 한다. 이때 비교한 결과는 쓰지 않는다.
   const valid = await verifyPassword(password, found?.password ?? (await hashPassword(password)))
-  if (!found?.password || !valid) {
-    for (const name of counters) await spend(env, name, hour, Infinity)
-    throw new HttpError(401, '이메일이나 비밀번호가 맞지 않습니다.')
-  }
+  if (!found?.password || !valid) throw new HttpError(401, '이메일이나 비밀번호가 맞지 않습니다.')
+  await succeeded()
   return { token: await startSession(env, found.id), ...(await account(env, found.id)) }
 }
 
@@ -459,11 +454,33 @@ function day(date: Date) {
   return date.toISOString().slice(0, 10)
 }
 
-async function checkLimit(env: Env, name: string, slot: string, limit: number) {
-  const used = await env.DB.prepare('SELECT count FROM limits WHERE name = ?1 AND slot = ?2')
-    .bind(name, slot)
-    .first<number>('count')
-  if ((used ?? 0) >= limit) throw new HttpError(429, '시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.')
+/**
+ * 로그인이나 복구를 해 보기 전에 실패 한 번으로 먼저 센다. 확인과 기록 사이에 비밀번호 계산이 끼어
+ * 동시에 보낸 요청이 모두 한도를 통과하지 않게 한다. 맞으면 돌려받는 함수로 센 것을 되돌린다.
+ */
+async function holdAttempt(env: Env, request: Request, kind: 'login' | 'recover', email: string) {
+  const hour = new Date().toISOString().slice(0, 13)
+  const ip = clientIp(request)
+  const counters: [string, number][] = [
+    [`${kind}:${email}:${ip}`, LOGIN_FAILS_PER_EMAIL],
+    [`login-ip:${ip}`, LOGIN_FAILS_PER_IP],
+    [`${kind}:${email}`, LOGIN_FAILS_PER_ACCOUNT],
+  ]
+  for (const [name, limit] of counters) {
+    const used = await env.DB.prepare(
+      'INSERT INTO limits (name, slot, count) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET count = count + 1 RETURNING count',
+    )
+      .bind(name, hour)
+      .first<number>('count')
+    if ((used ?? 0) > limit) throw new HttpError(429, '시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.')
+  }
+  return async () => {
+    await env.DB.batch(
+      counters.map(([name]) =>
+        env.DB.prepare('UPDATE limits SET count = count - 1 WHERE name = ?1 AND slot = ?2 AND count > 0').bind(name, hour),
+      ),
+    )
+  }
 }
 
 /** 한 번 쓴 것으로 세고, 한도를 넘으면 막는다. */
