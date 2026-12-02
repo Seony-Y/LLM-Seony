@@ -216,6 +216,8 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
     startsAt.setDate(now.getDate() + offset)
   }
   if (day) rest = rest.replace(day[0], ' ')
+  // "12월 2일"이 오늘이면 "오늘"이라고 말한 것과 같이 본다.
+  const today = date !== null && localDate(startsAt) === localDate(now)
   // 밤 12시~4시는 다음 날 새벽을 뜻한다. 이미 자정을 넘긴 새벽에 말했으면 오늘 새벽이다.
   if (period === '밤' && hour < 5 && (day || now.getHours() >= 5)) startsAt.setDate(startsAt.getDate() + 1)
   startsAt.setHours(hour, minute, 0, 0)
@@ -226,12 +228,12 @@ function parseClock(text: string, now: Date, repeating = false): ParsedInput | n
   // "8시"가 지났으면 같은 날 저녁 8시로 본다.
   const evening = new Date(startsAt)
   evening.setHours(hour + 12)
-  if (startsAt <= now && evening > now && !period && hour < 12 && !date && !weekday) {
+  if (startsAt <= now && evening > now && !period && hour < 12 && (!date || today) && !weekday) {
     startsAt.setTime(evening.getTime())
   }
   if (startsAt <= now) {
     if (!day) startsAt.setDate(startsAt.getDate() + 1)
-    else if (date) startsAt.setFullYear(startsAt.getFullYear() + 1)
+    else if (date && !today) startsAt.setFullYear(startsAt.getFullYear() + 1)
     else if (weekday && !weekday[1]) startsAt.setDate(startsAt.getDate() + 7)
   }
   // "오늘 8시"를 밤에 말했거나 "이번 주 월요일"이 지났으면 앞으로의 일정이 아니다. 알림도 울릴 수 없다.
