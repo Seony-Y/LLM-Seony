@@ -13,7 +13,7 @@ import {
   type Credentials,
   type Session,
 } from './serverRecords'
-import { forgetAccount, linkAccount, syncRecords } from './sync'
+import { countUnsent, forgetAccount, linkAccount, syncRecords } from './sync'
 
 const DEBOUNCE = 1500
 const INTERVAL = 60_000
@@ -30,6 +30,8 @@ export function useSync(pending: number) {
   const [ready, setReady] = useState(false)
   // 이 계정의 로그인 방법. 서버에서 받기 전에는 모른다.
   const [methods, setMethods] = useState<Pick<Account, 'password' | 'google'> | null>(null)
+  // 세션이 끝난 계정과 그 계정이 아직 보내지 못한 기록 수. 다른 계정으로 로그인하면 그 기록은 지워진다.
+  const [expired, setExpired] = useState<{ email: string; unsent: number } | null>(null)
   const running = useRef(false)
   // 계정 이전에 쓰던 비밀 키. 가입할 때 보내 그때까지의 기록을 이어받는다.
   const legacyKey = useRef('')
@@ -42,6 +44,8 @@ export function useSync(pending: number) {
         const saved = String((await db.get('meta', 'email')) ?? '')
         if (!saved) {
           legacyKey.current = key
+          const ended = String((await db.get('meta', 'expiredEmail')) ?? '')
+          if (ended) setExpired({ email: ended, unsent: await countUnsent() })
           return
         }
         setAccessKey(key)
@@ -54,8 +58,11 @@ export function useSync(pending: number) {
   /** 세션이 끝났을 때. 기록은 남겨 같은 계정으로 다시 로그인하면 이어 쓴다. */
   const expire = useCallback(async () => {
     const db = await database
+    const ended = String((await db.get('meta', 'email')) ?? '')
+    await db.put('meta', ended, 'expiredEmail')
     await db.delete('meta', 'accessKey')
     await db.delete('meta', 'email')
+    setExpired({ email: ended, unsent: await countUnsent() })
     setAccessKey('')
     setEmail('')
   }, [])
@@ -113,6 +120,8 @@ export function useSync(pending: number) {
     const db = await database
     await db.put('meta', session.token, 'accessKey')
     await db.put('meta', session.email, 'email')
+    await db.delete('meta', 'expiredEmail')
+    setExpired(null)
     // 다른 계정이면 linkAccount가 지웠으므로 다시 받기 전까지 비어 있다.
     setLastSyncedAt(String((await db.get('meta', 'lastSyncedAt')) ?? ''))
     legacyKey.current = ''
@@ -169,6 +178,7 @@ export function useSync(pending: number) {
     dismissRecovery: () => setRecoveryCode(''),
     renewRecovery,
     methods,
+    expired,
     sync,
     signIn,
     signInWithGoogle,

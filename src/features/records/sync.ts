@@ -57,7 +57,7 @@ export async function forgetAccount(): Promise<void> {
   const transaction = (await database).transaction(['records', 'meta'], 'readwrite')
   await transaction.objectStore('records').clear()
   const meta = transaction.objectStore('meta')
-  for (const key of ['cursor', 'lastSyncedAt', 'accessKey', 'email']) await meta.delete(key)
+  for (const key of ['cursor', 'lastSyncedAt', 'accessKey', 'email', 'expiredEmail']) await meta.delete(key)
   await meta.put(SIGNED_OUT, 'serverId')
   await transaction.done
   notifyRecords()
