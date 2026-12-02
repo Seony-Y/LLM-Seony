@@ -1,7 +1,10 @@
 import type { Coords, PlaceOption } from '../records/serverRecords'
 
 const AROUND = /근처|주변|가까운|가까이|동네/
-const LOOKING = /곳|가게|매장|어디|파는|있(?:어|나|을까|는지|니)|찾아|알려|추천|맛집|카페|식당|약국|병원|편의점|마트/
+/** "가까운 시일에"처럼 거리가 아닌 뜻으로 쓴 말. */
+const NOT_PLACE = /가까운\s*(?:시일|시간|미래|사이|날|때|친구)/
+/** 찾아 달라거나 어디 있는지 묻는 말. "동네 카페에서 친구 만났어"처럼 그냥 한 말에는 찾지 않는다. */
+const LOOKING = /어디|찾아|알려|추천|있(?:어|나요?|을까요?|는지|니|어요)\s*\??\s*$/
 
 /** 대화에 카드로 보여줄 근처 가게. */
 export interface NearbyPlace {
@@ -17,7 +20,7 @@ export interface NearbyPlace {
 
 /** "근처에 그릭요거트 파는 곳 있어?"처럼 근처 가게를 찾는 말이면 찾을 낱말. 아니면 null. */
 export function nearbyQuery(text: string): string | null {
-  if (!AROUND.test(text) || !LOOKING.test(text)) return null
+  if (!AROUND.test(text) || NOT_PLACE.test(text) || !LOOKING.test(text)) return null
   const query = text
     .replace(/[?？!.,~]/g, ' ')
     .replace(/(?:지금\s*)?(?:내|우리|여기|이)?\s*(?:근처|주변|가까운|가까이|동네)(?:에서|에|의)?/g, ' ')
