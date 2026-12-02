@@ -84,6 +84,7 @@ test('공유받은 글은 명령이나 질문으로 보지 않는다', () => {
   expect(parseShared('내일 3시에\n강남역에서 볼까?', now)).toEqual({
     type: 'event',
     title: '강남역에서 볼까',
+    guessedHalf: true,
     startsAt: new Date(2026, 10, 25, 15),
   })
   expect(parseShared('엄마한테 전화해줘', now).type).toBe('note')
@@ -184,4 +185,16 @@ test.each([
   ['010-1234-5678한테 문자 보내줘', { type: 'message', channel: 'sms', recipient: '010-1234-5678', message: '' }],
 ])('받는 사람이 전화번호여도 바로 건다: %s', (input, expected) => {
   expect(parseInput(input, now)).toEqual(expected)
+})
+
+test('오늘 날짜를 숫자로 말하면 오늘로 본다', () => {
+  // now는 11월 24일 오전 10시. 지난 9시는 "오늘 9시"처럼 저녁 9시로 본다.
+  const evening = parseInput('11월 24일 9시 회의', now)
+  if (evening.type !== 'event') throw new Error(evening.type)
+  expect(`${localDate(evening.startsAt)} ${evening.startsAt.getHours()}`).toBe('2026-11-24 21')
+  const later = parseInput('11월 24일 오후 3시 회의', now)
+  if (later.type !== 'event') throw new Error(later.type)
+  expect(`${localDate(later.startsAt)} ${later.startsAt.getHours()}`).toBe('2026-11-24 15')
+  // 이미 지난 오늘의 시각은 내년으로 넘기지 않는다.
+  expect(parseInput('11월 24일 오전 9시 회의', now).type).not.toBe('event')
 })

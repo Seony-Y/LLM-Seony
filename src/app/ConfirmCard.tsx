@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { localDate } from '../features/assistant/speech'
 import type { ParsedInput } from '../features/assistant/parseInput'
-import { REPEAT_LABEL, repeatOf } from '../features/records/repeat'
+import { nextDate, REPEAT_LABEL, repeatOf } from '../features/records/repeat'
 import type { Repeat } from '../features/records/types'
 import { formatInputTime, nextHour } from './dates'
 
@@ -36,7 +36,10 @@ export function ConfirmCard({ draft, onConfirm, onCancel }: ConfirmCardProps) {
     const value = text.trim()
     const emptyAllowed = draft.type === 'message' && draft.channel === 'sms'
     if (!value && !emptyAllowed) return setError('내용을 적어주세요.')
-    const date = new Date(startsAt)
+    let date = new Date(startsAt)
+    // 반복 일정은 오늘 차례가 지났으면 다음 차례부터 넣는다. "매일 6시"를 오후에 오전으로 바꾼 경우다.
+    const repeat = type === 'event' && !Number.isNaN(date.getTime()) ? repeatOf(every, date) : undefined
+    if (repeat) while (date <= new Date()) date = nextDate(repeat, date)
     if (type === 'event' && !(date > new Date())) return setError('앞으로 올 시간을 골라주세요.')
     if (type === 'todo' && !dueDate) return setError('날짜를 골라주세요.')
 
@@ -70,12 +73,27 @@ export function ConfirmCard({ draft, onConfirm, onCancel }: ConfirmCardProps) {
         onChange={(event) => setText(event.target.value)}
       />
       {type === 'event' && (
-        <input
-          aria-label="날짜와 시간"
-          type="datetime-local"
-          value={startsAt}
-          onChange={(event) => setStartsAt(event.target.value)}
-        />
+        <>
+          <input
+            aria-label="날짜와 시간"
+            type="datetime-local"
+            value={startsAt}
+            onChange={(event) => setStartsAt(event.target.value)}
+          />
+          <div className="kinds" role="group" aria-label="오전 오후">
+            {(['오전', '오후'] as const).map((half) => (
+              <button
+                key={half}
+                type="button"
+                aria-pressed={halfOf(startsAt) === half}
+                onClick={() => setStartsAt(withHalf(startsAt, half))}
+              >
+                {half}
+              </button>
+            ))}
+            {draft.type === 'event' && draft.guessedHalf && <small>오전·오후를 확인해 주세요.</small>}
+          </div>
+        </>
       )}
       {type === 'todo' && (
         <input
@@ -150,4 +168,17 @@ function build(
 
 function toInputValue(date: Date) {
   return `${localDate(date)}T${formatInputTime(date)}`
+}
+
+/** "YYYY-MM-DDTHH:mm"의 오전, 오후. */
+function halfOf(value: string) {
+  return Number(value.slice(11, 13)) < 12 ? '오전' : '오후'
+}
+
+/** 같은 날 같은 시각으로 두고 오전, 오후만 바꾼다. */
+function withHalf(value: string, half: '오전' | '오후') {
+  const hour = Number(value.slice(11, 13))
+  if (Number.isNaN(hour) || halfOf(value) === half) return value
+  const next = half === '오후' ? hour + 12 : hour - 12
+  return `${value.slice(0, 11)}${String(next).padStart(2, '0')}${value.slice(13)}`
 }

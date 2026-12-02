@@ -94,7 +94,7 @@ export function Settings({ records, sync, open, updateStatus, onClose, onOnboard
           <button type="button" onClick={onOnboarding}>
             처음 안내 다시 보기
           </button>
-          <button type="button" onClick={() => location.assign(GUIDE_PATH)}>
+          <button type="button" onClick={() => location.replace(GUIDE_PATH)}>
             사용 방법
           </button>
           {isNative && (

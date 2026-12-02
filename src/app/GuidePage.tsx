@@ -11,6 +11,8 @@ interface Topic {
   accent: string
   /** 안드로이드 앱에서만 되는 기능. */
   appOnly?: boolean
+  /** 웹에서 볼 때 덧붙이는 말. 안드로이드 앱에서만 되는 기능에 쓴다. */
+  webTip?: string
   body: ReactNode
 }
 
@@ -117,10 +119,26 @@ const TOPICS: Topic[] = [
     ),
   },
   {
+    id: 'local-ai',
+    title: '폰 AI',
+    accent: '#8fb3bd',
+    appOnly: true,
+    webTip: '폰 AI는 안드로이드 앱에서만 쓸 수 있어요. 웹에서는 서버 AI로 대화해요.',
+    body: (
+      <ul className="points">
+        <li>설정의 "폰 AI 내려받기"(1.1GB)로 받아 두면 인터넷이 끊겨도 대화에서 "폰 AI에게 물어보기"로 물어볼 수 있어요. 와이파이에서 받는 걸 권해요.</li>
+        <li>폰 AI가 대답하지 않거나 "문제가 생겼어요"라고 하면, 최근 앱 목록에서 앱을 위로 밀어 완전히 끈 뒤 다시 켜 주세요.</li>
+        <li>그래도 안 되면 설정에서 "폰 AI 지우기"를 누르고 다시 내려받아 주세요.</li>
+        <li>공간이 필요하면 언제든 설정에서 지울 수 있어요. 평소 대화는 서버 AI로 하니 없어도 괜찮아요.</li>
+      </ul>
+    ),
+  },
+  {
     id: 'alerts',
     title: '알림과 위젯',
     accent: '#7fb069',
     appOnly: true,
+    webTip: '웹에서는 알림과 위젯이 없어요. 브라우저 메뉴의 "홈 화면에 추가"로 앱처럼 열 수는 있어요.',
     body: (
       <ul className="points">
         <li>일정 시각, 할 일(아침 8시, 저녁 6시), 아침 7시의 하루 보고, 생일 사흘 전을 알려줘요.</li>
@@ -152,7 +170,9 @@ export function GuidePage() {
   return (
     <div className="guide-page">
       <header className="guide-bar">
-        <a href="/">← 앱으로 돌아가기</a>
+        <a href="/" onClick={backToApp}>
+          ← 앱으로 돌아가기
+        </a>
       </header>
 
       <div className="guide-layout">
@@ -164,7 +184,12 @@ export function GuidePage() {
 
         <nav className="guide-toc" aria-label="목차">
           {TOPICS.map((topic) => (
-            <a key={topic.id} href={`#${topic.id}`} style={{ '--accent': topic.accent } as CSSProperties}>
+            <a
+              key={topic.id}
+              href={`#${topic.id}`}
+              style={{ '--accent': topic.accent } as CSSProperties}
+              onClick={(event) => jumpTo(event, topic.id)}
+            >
               {topic.title}
             </a>
           ))}
@@ -180,18 +205,33 @@ export function GuidePage() {
               </h2>
               {topic.body}
               {topic.appOnly && !isNative && (
-                <p className="tip">웹에서는 알림과 위젯이 없어요. 브라우저 메뉴의 "홈 화면에 추가"로 앱처럼 열 수는 있어요.</p>
+                <p className="tip">{topic.webTip}</p>
               )}
             </article>
           ))}
         </main>
 
         <footer className="guide-end">
-          <a className="primary" href="/">
+          <a className="primary" href="/" onClick={backToApp}>
             시작하기
           </a>
         </footer>
       </div>
     </div>
   )
+}
+
+/** 앱에서 열었으면 뒤로 돌아가고, 아니면 이 페이지를 앱으로 바꾼다. 방문 기록이 쌓여 뒤로 가기가 늘지 않게 한다. */
+function backToApp(event: React.MouseEvent) {
+  event.preventDefault()
+  const fromApp = history.length > 1 && document.referrer.startsWith(location.origin)
+  if (fromApp) history.back()
+  else location.replace('/')
+}
+
+/** 목차를 눌러도 뒤로 가기 기록을 남기지 않는다. */
+function jumpTo(event: React.MouseEvent, id: string) {
+  event.preventDefault()
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  history.replaceState(history.state, '', `#${id}`)
 }
