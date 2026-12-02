@@ -8,8 +8,8 @@ export interface LocalAiStatus {
   /** 받은 바이트. 멈췄으면 이어 받을 수 있는 만큼. */
   received: number
   total: number
-  /** 폰에 있는 모델 파일 크기. 없으면 0. */
-  size: number
+  /** 폰에 있는 모델 파일 크기. 없으면 0. 크기를 알려주지 않는 예전 앱에는 없다. */
+  size?: number
   /** 모바일 데이터처럼 요금이 붙는 연결인지. */
   metered: boolean
 }
