@@ -49,11 +49,14 @@ export function parseInput(input: string, now = new Date()): ParsedInput {
     .replace(/(?<!월\s*)(?<!\d)(\d{1,2})일(?=\s)/, (text, day: string) => (found.every === 'month' ? monthDay(Number(day), now) : text))
     .replace(/\s+/g, ' ')
     .trim()
-  const parsed = parseOnce(rest, now)
+  const parsed = parseOnce(rest, now, true)
   if (parsed.type === 'event') {
     let { startsAt } = parsed
     if (found.every === 'weekday' && [0, 6].includes(startsAt.getDay())) startsAt = nextDate({ every: 'weekday' }, startsAt)
-    return { ...parsed, startsAt, repeat: repeatOf(found.every, startsAt) }
+    // 말한 시각은 그대로 두고, 오늘 차례가 지났으면 다음 차례부터 시작한다.
+    const repeat = repeatOf(found.every, startsAt)!
+    while (startsAt <= now) startsAt = nextDate(repeat, startsAt)
+    return { ...parsed, startsAt, repeat }
   }
   if (parsed.type !== 'todo') return whole
   let first = parsed.dueDate ? new Date(`${parsed.dueDate}T00:00`) : new Date(now)
@@ -73,7 +76,8 @@ function monthDay(day: number, now: Date) {
   return `${day}일`
 }
 
-function parseOnce(input: string, now: Date): ParsedInput {
+/** repeating이면 반복 일정의 시각만 읽는다. 지났는지는 parseInput이 다음 차례로 넘겨 맞춘다. */
+function parseOnce(input: string, now: Date, repeating = false): ParsedInput {
   const text = input.trim().replace(/[.!~]+$/, '').trim()
 
   const message = text.match(
@@ -97,7 +101,7 @@ function parseOnce(input: string, now: Date): ParsedInput {
   if (remember) return { type: 'note', body: remember[1].trim(), explicit: true }
 
   if (isSmallTalk(text) || ASKING_ENDING.test(text)) return { type: 'question', text }
-  const event = isPast(text) ? null : parseEvent(text, now)
+  const event = isPast(text) ? null : parseEvent(text, now, repeating)
   if (event) return event
   if (REQUEST_ENDING.test(text)) return { type: 'question', text }
   if (text.endsWith('?')) return { type: 'question', text }
@@ -146,9 +150,9 @@ function toMessage(quoted: string) {
   return body.replace(/다고$/, '다')
 }
 
-function parseEvent(text: string, now: Date): ParsedInput | null {
+function parseEvent(text: string, now: Date, repeating = false): ParsedInput | null {
   if (text.endsWith('?')) return null
-  return parseDelay(text, now) ?? parseClock(text, now)
+  return parseDelay(text, now) ?? parseClock(text, now, repeating)
 }
 
 /** "10분 뒤", "한 시간 반 후", "1시간 30분 이따가" */
@@ -171,7 +175,7 @@ function parseDelay(text: string, now: Date): ParsedInput | null {
   return { type: 'event', title: toTitle(text.replace(matched, ' ')), startsAt }
 }
 
-function parseClock(text: string, now: Date): ParsedInput | null {
+function parseClock(text: string, now: Date, repeating = false): ParsedInput | null {
   const time = text.match(
     /(?:(새벽|아침|오전|점심|낮|오후|저녁|밤)\s*)?(?<!\d)(\d{1,2})(?:시(?!간)(?:\s*(반)|\s*(\d{1,2})분)?|:(\d{2}))(?:에)?/,
   )
@@ -207,6 +211,9 @@ function parseClock(text: string, now: Date): ParsedInput | null {
   // 밤 12시~4시는 다음 날 새벽을 뜻한다.
   if (period === '밤' && hour < 5) startsAt.setDate(startsAt.getDate() + 1)
   startsAt.setHours(hour, minute, 0, 0)
+
+  // 반복 일정은 지금 몇 시에 말했는지와 상관없이 말한 시각을 지킨다.
+  if (repeating) return { type: 'event', title: toTitle(rest), startsAt }
 
   // "8시"가 지났으면 같은 날 저녁 8시로 본다.
   const evening = new Date(startsAt)
