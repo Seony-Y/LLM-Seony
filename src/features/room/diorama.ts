@@ -30,6 +30,7 @@ const LIGHT: Record<Scene, { color: string; sun: number; sky: number; exposure: 
 }
 
 const RAIN_COUNT = 130
+const SNOW_COUNT = 90
 const SECONDS = {
   assistant: 0.6,
   books: 0.9,
@@ -218,13 +219,207 @@ function buildAssistant(parent: THREE.Object3D) {
     leaf.rotation.z = 0.2
   }
 
-  const umbrella = group([0.06, 0.9, 0], body)
-  umbrella.rotation.z = -0.1
-  const canopy = new THREE.SphereGeometry(1.35, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.33)
-  mesh(canopy, material('#e98a6c', 0.6, { side: THREE.DoubleSide }), [0, 0.05, 0], umbrella)
-  mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 12), material('#f6e9dc'), [0.82, 0.35, 0.22], umbrella)
+  // 오른손에 쥐고 머리 위로 기울여 든다. 머리에 바로 얹으면 우산이 아니라 껍질처럼 보인다.
+  const umbrella = group([0.78, 0.5, 0.3], body)
+  umbrella.rotation.z = 0.32
+  const trim = material('#f6e9dc')
+  const panels = [material('#ff8f73', 0.55, { side: THREE.DoubleSide }), material('#ffd6c2', 0.55, { side: THREE.DoubleSide })]
+  canopyPanels(UMBRELLA_PANELS).forEach((panel, index) => mesh(panel, panels[index % 2], [0, 1.35, 0], umbrella))
+  for (let index = 0; index < UMBRELLA_PANELS; index += 1) {
+    const angle = (index / UMBRELLA_PANELS) * Math.PI * 2
+    mesh(sphere(0.035), trim, [Math.sin(angle) * 1.06, 1.35, Math.cos(angle) * 1.06], umbrella)
+  }
+  mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.8, 12), trim, [0, 0.85, 0], umbrella)
+  mesh(sphere(0.05), trim, [0, 1.8, 0], umbrella)
+  mesh(new THREE.TorusGeometry(0.09, 0.028, 10, 24, Math.PI), trim, [0.09, -0.05, 0], umbrella).rotation.z = Math.PI
 
-  return { root, body, arms, eyes, closedEyes, sprout, umbrella, surfaces: { skin, belly, feet } }
+  // 눈 오는 날의 목도리. 머리에는 친해지면 받는 화관이 얹히므로 목에 두른다.
+  const scarf = group([0, 0.7, 0], body)
+  const wool = material('#f2756a', 0.85, { sheen: 1, sheenColor: new THREE.Color('#ffc4b8') })
+  const fringe = material('#fff6ea', 0.9)
+  const { geometry: cloth, ends } = scarfRibbon(0.87)
+  mesh(cloth, wool, [0, 0, 0], scarf)
+  const up = new THREE.Vector3(0, 1, 0)
+  for (const { point, out, across } of ends) {
+    for (let thread = 0; thread < 4; thread += 1) {
+      const spot = point.clone().addScaledVector(across, -0.06 + thread * 0.04).addScaledVector(out, 0.035)
+      const strand = mesh(new THREE.CapsuleGeometry(0.012, 0.05, 4, 8), fringe, [spot.x, spot.y, spot.z], scarf)
+      strand.quaternion.setFromUnitVectors(up, out)
+    }
+  }
+
+  // 흐린 날에는 바람개비를 든다. 앞의 할 일 판에 가리지 않게 손에서 위로 세운다.
+  const pinwheel = group([0.84, 0.5, 0.32], body)
+  pinwheel.rotation.z = -0.25
+  mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.9, 10), material('#c9a27e', 0.8), [0, 0.45, 0], pinwheel)
+  const wheel = group([0, 0.92, 0.04], pinwheel)
+  const vanes = ['#ff8f73', '#72c4dc', '#ffd166', '#93d977']
+  // 앞은 색종이, 뒤는 흰 종이처럼 보이게 면마다 따로 칠한다.
+  const paper = material('#fffaf2', 0.8, { side: THREE.BackSide })
+  vanes.forEach((color, index) => {
+    const blade = pinwheelBlade((index / vanes.length) * Math.PI * 2)
+    mesh(blade, material(color, 0.7, { side: THREE.FrontSide }), [0, 0, 0], wheel)
+    mesh(blade, paper, [0, 0, 0], wheel)
+  })
+  mesh(sphere(0.03), trim, [0, 0, 0.1], wheel)
+  mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.12, 8), trim, [0, 0, 0.04], wheel).rotation.x = Math.PI / 2
+
+  return { root, body, arms, eyes, closedEyes, sprout, umbrella, scarf, pinwheel, wheel, surfaces: { skin, belly, feet } }
+}
+
+const UMBRELLA_PANELS = 8
+
+/**
+ * 목도리 한 장. 앞 왼쪽에서 한 끝자락이 올라와 몸을 한 바퀴 감고, 시작한 곳 위로 겹쳐 지나 다른 끝자락으로 내려온다.
+ * 띠와 매듭과 끝자락을 따로 만들면 이어져 보이지 않아 한 길을 따라 같은 단면으로 만든다.
+ * ends는 두 끝의 자리, 밖으로 향하는 방향, 폭 방향이다.
+ */
+function scarfRibbon(radius: number) {
+  const knot = -0.35
+  const turn = Math.PI * 2
+  const at = (angle: number, reach: number, y: number) =>
+    new THREE.Vector3(Math.sin(angle) * reach, y, Math.cos(angle) * reach)
+  const path = [at(knot - 0.12, radius + 0.1, -0.44), at(knot - 0.07, radius + 0.06, -0.22), at(knot, radius + 0.01, -0.03)]
+  for (let step = 1; step <= 20; step += 1) {
+    const share = step / 20
+    // 한 바퀴 끝에서 시작한 곳 위로 겹쳐 지나간다.
+    path.push(at(knot + share * turn, radius + 0.065 * share ** 6, 0.01))
+  }
+  path.push(at(knot + turn + 0.12, radius + 0.085, -0.08), at(knot + turn + 0.17, radius + 0.1, -0.24), at(knot + turn + 0.2, radius + 0.12, -0.4))
+  const curve = new THREE.CatmullRomCurve3(path, false, 'centripetal')
+
+  const samples = 400
+  const corners = 20
+  const length = curve.getLength()
+  const vertices: number[] = []
+  const indices: number[] = []
+  const frames = Array.from({ length: samples + 1 }, (_, index) => {
+    const point = curve.getPointAt(index / samples)
+    const along = curve.getTangentAt(index / samples)
+    const outward = new THREE.Vector3(point.x, 0, point.z).normalize()
+    const across = new THREE.Vector3().crossVectors(along, outward).normalize()
+    const normal = new THREE.Vector3().crossVectors(across, along).normalize()
+    return { point, along, across, normal }
+  })
+  frames.forEach(({ point, across, normal }, index) => {
+    // 뜨개 골. 길이를 따라 고르게 도톰해진다.
+    const rib = 0.006 * Math.abs(Math.sin((index / samples) * length * 75))
+    for (let corner = 0; corner <= corners; corner += 1) {
+      const angle = (corner / corners) * Math.PI * 2
+      const thick = Math.sign(Math.cos(angle)) * Math.abs(Math.cos(angle)) ** 0.4 * (0.03 + rib)
+      const wide = Math.sign(Math.sin(angle)) * Math.abs(Math.sin(angle)) ** 0.4 * 0.095
+      const vertex = point.clone().addScaledVector(normal, thick).addScaledVector(across, wide)
+      vertices.push(vertex.x, vertex.y, vertex.z)
+    }
+  })
+  for (let index = 0; index < samples; index += 1) {
+    for (let corner = 0; corner < corners; corner += 1) {
+      const a = index * (corners + 1) + corner
+      const b = a + corners + 1
+      indices.push(a, a + 1, b, a + 1, b + 1, b)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  const first = frames[0]
+  const last = frames[samples]
+  return {
+    geometry,
+    ends: [
+      { point: first.point, out: first.along.clone().negate(), across: first.across },
+      { point: last.point, out: last.along.clone(), across: last.across },
+    ],
+  }
+}
+
+/**
+ * 바람개비 날개 한 장. 곧은 변은 반지름을 따라 눕고, 반대쪽 모서리는 가운데 핀 쪽으로 말려 들어오며 앞으로 솟는다.
+ * 종이 바람개비처럼 오목한 소용돌이가 된다.
+ */
+function pinwheelBlade(start: number) {
+  const along = 14
+  const across = 10
+  const vertices: number[] = []
+  const indices: number[] = []
+  for (let u = 0; u <= along; u += 1) {
+    for (let v = 0; v <= across; v += 1) {
+      const out = u / along
+      const side = v / across
+      const curl = side * side * out
+      const radius = (0.02 + 0.31 * out) * (1 - 0.5 * curl)
+      const angle = start + side * 1.45 * out
+      vertices.push(Math.cos(angle) * radius, Math.sin(angle) * radius, 0.17 * curl)
+    }
+  }
+  for (let u = 0; u < along; u += 1) {
+    for (let v = 0; v < across; v += 1) {
+      const a = u * (across + 1) + v
+      const b = a + across + 1
+      indices.push(a, b, a + 1, a + 1, b, b + 1)
+    }
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** 두 줄기를 꼬아 엮은 화관의 고리. */
+function twistedVine(radius: number, phase: number) {
+  const points = Array.from({ length: 129 }, (_, index) => {
+    const angle = (index / 128) * Math.PI * 2
+    const twist = angle * 10 + phase
+    const reach = radius + Math.cos(twist) * 0.022
+    return new THREE.Vector3(Math.cos(angle) * reach, Math.sin(twist) * 0.022, Math.sin(angle) * reach)
+  })
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, true), 256, 0.016, 8, true)
+}
+
+/** 꽃잎 다섯 장과 노란 꽃술. +z를 향해 핀다. */
+function blossom(petal: THREE.Material, center: THREE.Material, parent: THREE.Object3D) {
+  const flower = group([0, 0, 0], parent)
+  for (let index = 0; index < 5; index += 1) {
+    const angle = (index / 5) * Math.PI * 2
+    const leaf = mesh(sphere(0.05), petal, [Math.cos(angle) * 0.055, Math.sin(angle) * 0.055, 0], flower)
+    leaf.scale.set(1, 0.68, 0.35)
+    leaf.rotation.z = angle
+    leaf.castShadow = false
+  }
+  mesh(sphere(0.03), center, [0, 0, 0.015], flower).scale.z = 0.6
+  return flower
+}
+
+/** 살 사이마다 한 장씩인 우산 천. 천은 살 사이에서 안으로 당겨지고 끝이 살짝 들려 물결진다. */
+function canopyPanels(count: number) {
+  const curve = new THREE.SplineCurve(
+    [[0, 0.4], [0.3, 0.37], [0.6, 0.29], [0.85, 0.16], [1.02, 0.03], [1.06, 0]].map(([x, y]) => new THREE.Vector2(x, y)),
+  )
+  const points = curve.getPoints(16)
+  const segments = 8
+  return Array.from({ length: count }, (_, index) => {
+    const step = (Math.PI * 2) / count
+    const geometry = new THREE.LatheGeometry(points, segments, index * step, step)
+    const position = geometry.attributes.position
+    for (let around = 0; around <= segments; around += 1) {
+      const middle = Math.sin((Math.PI * around) / segments)
+      for (let along = 0; along < points.length; along += 1) {
+        const vertex = around * points.length + along
+        const edge = (points[along].x / 1.06) ** 3
+        const pull = 1 - 0.06 * middle
+        position.setXYZ(
+          vertex,
+          position.getX(vertex) * pull,
+          position.getY(vertex) + middle * edge * 0.05,
+          position.getZ(vertex) * pull,
+        )
+      }
+    }
+    geometry.computeVertexNormals()
+    return geometry
+  })
 }
 
 function buildProps(parent: THREE.Object3D) {
@@ -315,7 +510,7 @@ function buildProps(parent: THREE.Object3D) {
   const moon = new THREE.ExtrudeGeometry(moonShape, { depth: 0.08, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.05, bevelSegments: 6, curveSegments: 32 })
   mesh(moon, material('#f6e3a1', 0.6, { emissive: new THREE.Color('#e8c766'), emissiveIntensity: 0.45 }), [0, 0, 0], skies.moon).rotation.z = 0.4
 
-  const snowSurface = material('#a9cdec', 0.5)
+  const snowSurface = material('#a8d8ff', 0.35, { emissive: new THREE.Color('#7cc4ff'), emissiveIntensity: 0.3 })
   for (let index = 0; index < 6; index += 1) {
     const arm = group([0, 0, 0], skies.snow)
     arm.rotation.z = (index / 6) * Math.PI * 2
@@ -357,10 +552,25 @@ function buildGifts(island: THREE.Object3D, body: THREE.Object3D) {
   }
 
   const crown = group([0, 1.36, 0], body)
-  for (let index = 0; index < 12; index += 1) {
-    const angle = (index / 12) * Math.PI * 2
-    const spot: Point = [Math.cos(angle) * 0.4, 0, Math.sin(angle) * 0.4]
-    mesh(sphere(0.075), material(['#f3a7a0', '#fff3df', '#f6cf74'][index % 3], 0.75), spot, crown)
+  const petals = ['#ff9fa3', '#fff8ea', '#ffc0dc'].map((color) => material(color, 0.6))
+  const pollen = material('#ffd45c', 0.6)
+  const green = material('#86c966', 0.55)
+  const facing = new THREE.Vector3(0, 0, 1)
+  mesh(twistedVine(0.4, 0), green, [0, -0.02, 0], crown)
+  mesh(twistedVine(0.4, Math.PI), material('#73b955', 0.55), [0, -0.02, 0], crown)
+  for (let index = 0; index < 8; index += 1) {
+    const angle = (index / 8) * Math.PI * 2
+    const flower = blossom(petals[index % 3], pollen, crown)
+    flower.position.set(Math.cos(angle) * 0.4, 0, Math.sin(angle) * 0.4)
+    // 바깥으로 기울어 위를 보게 핀다.
+    const out = new THREE.Vector3(Math.cos(angle), 1.1, Math.sin(angle)).normalize()
+    flower.quaternion.setFromUnitVectors(facing, out)
+    const between = angle + Math.PI / 8
+    // 고리에서 바깥 위로 뻗은 잎.
+    const leaf = mesh(sphere(0.05), green, [Math.cos(between) * 0.44, 0.01, Math.sin(between) * 0.44], crown)
+    leaf.scale.set(0.8, 0.35, 1)
+    leaf.rotation.set(0, Math.PI / 2 - between, 0)
+    leaf.rotateX(-0.3)
   }
   return [mug, balloon, bird, crown]
 }
@@ -404,6 +614,27 @@ export function createDiorama(
   )
   rain.frustumCulled = false
   island.add(rain)
+
+  const flakes = Array.from({ length: SNOW_COUNT }, () => [
+    Math.random() * 5 - 2.5,
+    Math.random() * 5,
+    Math.random() * 4 - 2,
+  ])
+  // 점은 밝은 하늘에 묻혀 보이지 않아 작은 공으로 그린다.
+  const snow = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.04, 10, 8),
+    material('#ffffff', 0.9, { emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.45 }),
+    SNOW_COUNT,
+  )
+  snow.frustumCulled = false
+  island.add(snow)
+  const flake = new THREE.Object3D()
+  // 움직임을 줄인 화면에서도 한곳에 뭉치지 않게 처음 자리에 둔다.
+  flakes.forEach(([x, y, z], index) => {
+    flake.position.set(x, y, z)
+    flake.updateMatrix()
+    snow.setMatrixAt(index, flake.matrix)
+  })
 
   const starPositions = Array.from({ length: 90 }, () => [
     Math.random() * 14 - 7,
@@ -580,6 +811,7 @@ export function createDiorama(
     props.sky.position.x = -1.5 + Math.sin(time * 0.25) * 0.35
     props.skies.sun.rotation.z = time * 0.2
     props.skies.snow.rotation.z = Math.sin(time * 0.6) * 0.4
+    assistant.wheel.rotation.z = -time * 1.5
     props.skies.rain.rotation.z = -0.25 + Math.sin(time * 0.9) * 0.08
 
     if (rain.visible) {
@@ -589,6 +821,15 @@ export function createDiorama(
         rainPositions.setXYZ(index * 2 + 1, x + 0.02, y + 0.16, z)
       })
       rainPositions.needsUpdate = true
+    }
+    if (snow.visible) {
+      flakes.forEach(([x, offset, z], index) => {
+        const y = 5 - ((offset + time * 0.6) % 5)
+        flake.position.set(x + Math.sin(time * 0.8 + offset * 3) * 0.12, y, z)
+        flake.updateMatrix()
+        snow.setMatrixAt(index, flake.matrix)
+      })
+      snow.instanceMatrix.needsUpdate = true
     }
     renderer.render(world, camera)
   }
@@ -601,6 +842,9 @@ export function createDiorama(
 
   function showSky() {
     for (const [name, object] of Object.entries(props.skies)) object.visible = name === sky
+    // 비 오는 장면에서는 펼친 우산을 들므로 날씨 소품을 겹쳐 들지 않는다.
+    snow.visible = assistant.scarf.visible = sky === 'snow' && scene !== 'rain'
+    assistant.pinwheel.visible = sky === 'cloud' && scene !== 'rain'
   }
 
   function setSky(next: Sky) {
