@@ -61,6 +61,16 @@ test('오늘 비 소식은 내일까지 이어지지 않는다', () => {
   expect(shownAt(new Date(2026, 10, 25, 12), rainy).scene).toBe('morning')
 })
 
+test('오늘 낮에 눈이나 구름이면 그 모습을 쓰고, 밤이나 내일은 쓰지 않는다', () => {
+  const snowy: DayState = { ...state, weather: { sky: 'snow', isDay: true, place: '', temperature: -2, rainAt: null } }
+  expect(shownAt(now, snowy).look).toBe('snow')
+  expect(shownAt(new Date(2026, 10, 24, 21, 0), snowy).look).toBeUndefined()
+  expect(shownAt(new Date(2026, 10, 25, 12), snowy).look).toBeUndefined()
+  const cloudy: DayState = { ...state, weather: { sky: 'cloud', isDay: true, place: '', temperature: 8, rainAt: null } }
+  expect(shownAt(now, cloudy).look).toBe('cloud')
+  expect(shownAt(now).look).toBeUndefined()
+})
+
 test('오래 열지 않으면 낡은 일정을 보여주지 않는다', () => {
   const last = shownAt(new Date(2026, 11, 24))
   expect(last.title).toBe('오랜만이에요.')

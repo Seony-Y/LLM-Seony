@@ -15,6 +15,8 @@ export interface WidgetEntry {
   /** 이 시각부터 보여준다. */
   at: number
   scene: Scene
+  /** 낮에 눈이나 구름이면 목도리나 바람개비를 든 그림을 쓴다. 날씨는 오늘 것만 안다. */
+  look?: 'snow' | 'cloud'
   title: string
   body: string
   events: string[]
@@ -73,9 +75,14 @@ function entryAt(now: Date, state: DayState): WidgetEntry {
     .filter(({ data }) => Date.parse(data.startsAt) > now.getTime())
     .slice(0, EVENT_LINES)
     .map(({ data }) => `${dayLabel(new Date(data.startsAt), now)}${formatTime(new Date(data.startsAt))} ${data.title}`)
+  const scene = sceneFor(moment)
+  const sky = state.weather?.sky
+  const daytime = scene === 'morning' || scene === 'busy'
+  const today = localDate(now) === localDate(state.now)
   return {
     at: now.getTime(),
-    scene: sceneFor(moment),
+    scene,
+    ...(daytime && today && (sky === 'snow' || sky === 'cloud') ? { look: sky } : {}),
     ...greeting(moment),
     events,
     todos: dueTodos(now, state.todos).length,
