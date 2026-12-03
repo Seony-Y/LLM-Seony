@@ -222,13 +222,16 @@ function buildAssistant(parent: THREE.Object3D) {
   }
 
   // 오른손에 쥐고 곧게 세워 든다. 머리에 바로 얹으면 우산이 아니라 껍질처럼 보인다.
-  const umbrella = group([0.6, 0.5, 0.45], body)
+  // 오른쪽의 풍선(친밀도 선물)과 겹치지 않게 가운데 가까이 들고 덮개도 조금 작게 한다.
+  const umbrella = group([0.45, 0.5, 0.5], body)
   const trim = material('#f6e9dc')
   const panels = [material('#ff8f73', 0.55, { side: THREE.DoubleSide }), material('#ffd6c2', 0.55, { side: THREE.DoubleSide })]
-  canopyPanels(UMBRELLA_PANELS).forEach((panel, index) => mesh(panel, panels[index % 2], [0, 1.35, 0], umbrella))
+  canopyPanels(UMBRELLA_PANELS).forEach((panel, index) => {
+    mesh(panel, panels[index % 2], [0, 1.35, 0], umbrella).scale.set(UMBRELLA_SPAN, 1, UMBRELLA_SPAN)
+  })
   for (let index = 0; index < UMBRELLA_PANELS; index += 1) {
     const angle = (index / UMBRELLA_PANELS) * Math.PI * 2
-    mesh(sphere(0.035), trim, [Math.sin(angle) * 1.04, 1.35, Math.cos(angle) * 1.04], umbrella)
+    mesh(sphere(0.035), trim, [Math.sin(angle) * 1.04 * UMBRELLA_SPAN, 1.35, Math.cos(angle) * 1.04 * UMBRELLA_SPAN], umbrella)
   }
   mesh(new THREE.CylinderGeometry(0.025, 0.025, 2, 12), trim, [0, 0.95, 0], umbrella)
   mesh(sphere(0.05), trim, [0, 1.98, 0], umbrella)
@@ -269,6 +272,8 @@ function buildAssistant(parent: THREE.Object3D) {
 }
 
 const UMBRELLA_PANELS = 8
+/** 우산 덮개의 폭. 1이면 반지름 1.04. */
+const UMBRELLA_SPAN = 0.86
 
 /**
  * 목도리 한 장. 앞 왼쪽에서 한 끝자락이 올라와 몸을 한 바퀴 감고, 시작한 곳 위로 겹쳐 지나 다른 끝자락으로 내려온다.
@@ -820,7 +825,8 @@ export function createDiorama(
     for (const eye of eyes.children) eye.scale.y = !still && time % 4 < 0.12 ? 0.12 : 1
     const droop = { morning: 0, rain: 0, busy: -0.35, night: 0.3 }[scene]
     sprout.rotation.z = Math.sin(time * 1.6) * 0.06 + droop
-    props.sky.position.x = -1.5 + Math.sin(time * 0.25) * 0.35
+    // 비 오는 날에는 정령이 든 우산과 겹치지 않게 왼쪽에서 조금만 흔들린다.
+    props.sky.position.x = scene === 'rain' ? -1.95 + Math.sin(time * 0.25) * 0.15 : -1.5 + Math.sin(time * 0.25) * 0.35
     props.skies.sun.rotation.z = time * 0.2
     props.skies.snow.rotation.z = Math.sin(time * 0.6) * 0.4
     assistant.wheel.rotation.z = -time * 1.5
