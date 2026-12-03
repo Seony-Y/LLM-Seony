@@ -20,25 +20,38 @@ export function lastTurnAt({ turns }: DiaryEntry) {
   return turns.at(-1)?.at ?? ''
 }
 
-/** 지금 써야 할 일기. 밤 10시 이후에는 오늘 것, 그리고 앱을 열지 않아 빠진 어제 것. */
+/** 앱을 열지 않아 빠진 일기를 이만큼 거슬러 채운다. 대화도 이만큼만 남는다. */
+export const MISSED_DAYS = 7
+
+/**
+ * 지금 써야 할 일기. 밤 10시 이후에는 오늘 것, 그리고 앱을 열지 않아 빠진 지난 것.
+ * visits는 앱을 연 날, YYYY-MM-DD.
+ */
 export function pendingDiaries(
   state: DayState,
   written: AssistantRecord<'diary'>[],
   talk: Turn[] = [],
   connected = false,
+  visits: string[] = [],
 ): DiaryEntry[] {
   const entries: DiaryEntry[] = []
 
-  const yesterday = new Date(state.now)
-  yesterday.setDate(yesterday.getDate() - 1)
-  yesterday.setHours(23, 59, 59, 999)
-  const last = diaryEntry(stateAt(yesterday, state), talk)
-  const usedByThen =
-    last.turns.length > 0 ||
-    [...state.events, ...state.todos].some(({ createdAt }) => Date.parse(createdAt) <= yesterday.getTime())
-  const saved = written.find(({ data }) => data.date === last.date)?.data
-  if (usedByThen && (!saved || (connected && (!saved.written || saved.written.until < lastTurnAt(last))))) {
-    entries.push(last)
+  for (let back = MISSED_DAYS; back >= 1; back--) {
+    const end = new Date(state.now)
+    end.setDate(end.getDate() - back)
+    end.setHours(23, 59, 59, 999)
+    const entry = diaryEntry(stateAt(end, state), talk)
+    const usedByThen =
+      entry.turns.length > 0 ||
+      visits.includes(entry.date) ||
+      [...state.events, ...state.todos, ...(state.notes ?? [])].some(
+        ({ createdAt }) => Date.parse(createdAt) <= end.getTime(),
+      )
+    if (!usedByThen) continue
+    const saved = written.find(({ data }) => data.date === entry.date)?.data
+    // 대화를 담아 다시 쓰는 것은 어제 것뿐이다. 그보다 지난 날은 빠졌을 때만 채운다.
+    const rewrite = back === 1 && connected && (!saved?.written || saved.written.until < lastTurnAt(entry))
+    if (!saved || rewrite) entries.push(entry)
   }
 
   if (state.now.getHours() >= DIARY_HOUR) {
