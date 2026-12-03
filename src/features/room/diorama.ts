@@ -221,9 +221,10 @@ function buildAssistant(parent: THREE.Object3D) {
     leaf.rotation.z = 0.2
   }
 
-  // 오른손에 쥐고 곧게 세워 든다. 머리에 바로 얹으면 우산이 아니라 껍질처럼 보인다.
-  // 오른쪽의 풍선(친밀도 선물)과 겹치지 않게 가운데 가까이 들고 덮개도 조금 작게 한다.
-  const umbrella = group([0.45, 0.5, 0.5], body)
+  // 오른손에 쥐고 든다. 머리에 바로 얹으면 우산이 아니라 껍질처럼 보인다.
+  // 막대는 손에 쥐고 머리 쪽으로 아주 살짝만 기울인다. 오른쪽의 풍선(친밀도 선물)과 겹치지 않게 덮개는 조금 작게 한다.
+  const umbrella = group([0.84, 0.5, 0.24], body)
+  umbrella.rotation.z = 0.14
   const trim = material('#f6e9dc')
   const panels = [material('#ff8f73', 0.55, { side: THREE.DoubleSide }), material('#ffd6c2', 0.55, { side: THREE.DoubleSide })]
   canopyPanels(UMBRELLA_PANELS).forEach((panel, index) => {
@@ -273,7 +274,7 @@ function buildAssistant(parent: THREE.Object3D) {
 
 const UMBRELLA_PANELS = 8
 /** 우산 덮개의 폭. 1이면 반지름 1.04. */
-const UMBRELLA_SPAN = 0.86
+const UMBRELLA_SPAN = 0.8
 
 /**
  * 목도리 한 장. 앞 왼쪽에서 한 끝자락이 올라와 몸을 한 바퀴 감고, 시작한 곳 위로 겹쳐 지나 다른 끝자락으로 내려온다.
@@ -679,6 +680,7 @@ export function createDiorama(
   let flowerScale = 0
   let focused: RoomTarget = 'assistant'
   let gaze = 0
+  let gazing = false
   const lifts = new Map<THREE.Object3D, number>()
   let renderedAt = performance.now()
   const startedAt: Partial<Record<Effect, number>> = {}
@@ -719,6 +721,8 @@ export function createDiorama(
 
   function focus(next: RoomTarget, animate: boolean) {
     focused = next
+    // 처음 열 때는 정면을 보고, 직접 고른 뒤부터 그 소품을 본다.
+    if (animate) gazing = true
     // 기억을 보는 동안 꽃이 핀다.
     blooming = next === 'note'
     if (still) flowerScale = blooming ? 1 : 0
@@ -803,8 +807,13 @@ export function createDiorama(
     if (!drag) {
       spin += spinSpeed
       spinSpeed *= 0.92
+      // 다 돌고 나면 가장 가까운 정면으로 돌아온다. 여러 바퀴 돌렸어도 거꾸로 풀지 않는다.
+      if (Math.abs(spinSpeed) < 0.004) {
+        const front = Math.round(spin / (Math.PI * 2)) * Math.PI * 2
+        spin += (front - spin) * Math.min(1, still ? 1 : elapsed * 3)
+      }
     }
-    const turn = pointer.x * 0.22 - 0.12 + spin
+    const turn = pointer.x * 0.22 + spin
     // 끄는 동안에는 손가락을 바로 따라가고, 움직임을 줄인 화면에서는 단번에 맞춘다.
     island.rotation.y += (turn - island.rotation.y) * (still ? 1 : drag ? 0.35 : 0.08)
 
@@ -814,7 +823,7 @@ export function createDiorama(
     if (hopping) body.scale.y *= 1 + 0.1 * Math.sin(hop * Math.PI * 2)
     body.rotation.z = scene === 'night' ? 0.05 : Math.sin(time) * 0.012
     // 고른 소품 쪽으로 고개를 돌린다.
-    const chosen = focusable.find(([target]) => target === focused)?.[1]
+    const chosen = gazing ? focusable.find(([target]) => target === focused)?.[1] : undefined
     const toward = chosen ? Math.atan2(chosen.position.x, chosen.position.z) * 0.45 : 0
     gaze = still ? toward : gaze + (toward - gaze) * Math.min(1, elapsed * 4)
     body.rotation.y = pointer.x * 0.15 + gaze
@@ -942,7 +951,10 @@ export function createDiorama(
     // 조금이라도 끌었으면 손을 뗄 때 물건을 누른 것으로 보지 않는다.
     dragged = drag.moved > DRAG_SLOP
     drag = null
-    if (still) spinSpeed = 0
+    if (still) {
+      spinSpeed = 0
+      render()
+    }
   }
 
   const targets: { object: THREE.Object3D; effect: Effect | 'lamp'; target?: RoomTarget; gift?: number }[] = [
