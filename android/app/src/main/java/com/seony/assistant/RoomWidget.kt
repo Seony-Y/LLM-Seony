@@ -84,7 +84,13 @@ class RoomWidget : AppWidgetProvider() {
             val ink = context.getColor(scene.ink)
             val soft = context.getColor(scene.soft)
             views.setInt(R.id.widget_root, "setBackgroundResource", scene.background)
-            views.setImageViewResource(R.id.widget_room, scene.image)
+            // 낮에 눈이나 구름이면 목도리나 바람개비를 든 그림. 앱이 낮일 때만 보낸다.
+            val image = when (entry?.optString("look")) {
+                "snow" -> R.drawable.widget_room_snow
+                "cloud" -> R.drawable.widget_room_cloud
+                else -> scene.image
+            }
+            views.setImageViewResource(R.id.widget_room, image)
             views.setTextViewText(
                 R.id.widget_title,
                 entry?.optString("title") ?: context.getString(R.string.widget_empty)

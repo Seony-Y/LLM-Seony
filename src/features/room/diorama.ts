@@ -31,6 +31,8 @@ const LIGHT: Record<Scene, { color: string; sun: number; sky: number; exposure: 
 
 const RAIN_COUNT = 130
 const SNOW_COUNT = 90
+/** 이만큼 넘게 끌면 손을 뗄 때 누른 것으로 보지 않는다, px. */
+const DRAG_SLOP = 8
 const SECONDS = {
   assistant: 0.6,
   books: 0.9,
@@ -219,18 +221,17 @@ function buildAssistant(parent: THREE.Object3D) {
     leaf.rotation.z = 0.2
   }
 
-  // 오른손에 쥐고 머리 위로 기울여 든다. 머리에 바로 얹으면 우산이 아니라 껍질처럼 보인다.
-  const umbrella = group([0.78, 0.5, 0.3], body)
-  umbrella.rotation.z = 0.32
+  // 오른손에 쥐고 곧게 세워 든다. 머리에 바로 얹으면 우산이 아니라 껍질처럼 보인다.
+  const umbrella = group([0.6, 0.5, 0.45], body)
   const trim = material('#f6e9dc')
   const panels = [material('#ff8f73', 0.55, { side: THREE.DoubleSide }), material('#ffd6c2', 0.55, { side: THREE.DoubleSide })]
   canopyPanels(UMBRELLA_PANELS).forEach((panel, index) => mesh(panel, panels[index % 2], [0, 1.35, 0], umbrella))
   for (let index = 0; index < UMBRELLA_PANELS; index += 1) {
     const angle = (index / UMBRELLA_PANELS) * Math.PI * 2
-    mesh(sphere(0.035), trim, [Math.sin(angle) * 1.06, 1.35, Math.cos(angle) * 1.06], umbrella)
+    mesh(sphere(0.035), trim, [Math.sin(angle) * 1.04, 1.35, Math.cos(angle) * 1.04], umbrella)
   }
-  mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.8, 12), trim, [0, 0.85, 0], umbrella)
-  mesh(sphere(0.05), trim, [0, 1.8, 0], umbrella)
+  mesh(new THREE.CylinderGeometry(0.025, 0.025, 2, 12), trim, [0, 0.95, 0], umbrella)
+  mesh(sphere(0.05), trim, [0, 1.98, 0], umbrella)
   mesh(new THREE.TorusGeometry(0.09, 0.028, 10, 24, Math.PI), trim, [0.09, -0.05, 0], umbrella).rotation.z = Math.PI
 
   // 눈 오는 날의 목도리. 머리에는 친해지면 받는 화관이 얹히므로 목에 두른다.
@@ -395,7 +396,7 @@ function blossom(petal: THREE.Material, center: THREE.Material, parent: THREE.Ob
 /** 살 사이마다 한 장씩인 우산 천. 천은 살 사이에서 안으로 당겨지고 끝이 살짝 들려 물결진다. */
 function canopyPanels(count: number) {
   const curve = new THREE.SplineCurve(
-    [[0, 0.4], [0.3, 0.37], [0.6, 0.29], [0.85, 0.16], [1.02, 0.03], [1.06, 0]].map(([x, y]) => new THREE.Vector2(x, y)),
+    [[0, 0.6], [0.3, 0.57], [0.58, 0.48], [0.82, 0.32], [0.98, 0.12], [1.04, 0]].map(([x, y]) => new THREE.Vector2(x, y)),
   )
   const points = curve.getPoints(16)
   const segments = 8
@@ -407,7 +408,7 @@ function canopyPanels(count: number) {
       const middle = Math.sin((Math.PI * around) / segments)
       for (let along = 0; along < points.length; along += 1) {
         const vertex = around * points.length + along
-        const edge = (points[along].x / 1.06) ** 3
+        const edge = (points[along].x / 1.04) ** 3
         const pull = 1 - 0.06 * middle
         position.setXYZ(
           vertex,
@@ -661,6 +662,11 @@ export function createDiorama(
 
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches
   const pointer = { x: 0, y: 0 }
+  /** 끌어서 돌린 각도. 놓으면 남은 힘만큼 더 돌다 멈춘다. */
+  let spin = 0
+  let spinSpeed = 0
+  let drag: { x: number; moved: number } | null = null
+  let dragged = false
   let scene: Scene = 'morning'
   let sky: Sky = 'cloud'
   let lampOn = false
@@ -789,7 +795,13 @@ export function createDiorama(
     animateEffects(elapsed)
 
     island.position.y = Math.sin(time * 0.8) * 0.04 - 0.12
-    island.rotation.y += (pointer.x * 0.22 - 0.12 - island.rotation.y) * 0.05
+    if (!drag) {
+      spin += spinSpeed
+      spinSpeed *= 0.92
+    }
+    const turn = pointer.x * 0.22 - 0.12 + spin
+    // 끄는 동안에는 손가락을 바로 따라가고, 움직임을 줄인 화면에서는 단번에 맞춘다.
+    island.rotation.y += (turn - island.rotation.y) * (still ? 1 : drag ? 0.35 : 0.08)
 
     const { root, body, arms, eyes, sprout } = assistant
     root.position.y = 0.2 + (hopping ? Math.sin(hop * Math.PI) * 0.45 : 0)
@@ -896,8 +908,35 @@ export function createDiorama(
   }
 
   function followPointer(event: PointerEvent) {
+    // 손가락은 끌어서 돌리므로 위치로 기울이지 않는다. 기울이면 놓는 자리에 따라 방이 튄다.
+    if (event.pointerType === 'touch') return
     pointer.x = (event.clientX / innerWidth) * 2 - 1
     pointer.y = (event.clientY / innerHeight) * 2 - 1
+  }
+
+  function startDrag(event: PointerEvent) {
+    drag = { x: event.clientX, moved: 0 }
+    spinSpeed = 0
+    canvas.setPointerCapture(event.pointerId)
+  }
+
+  function moveDrag(event: PointerEvent) {
+    if (!drag) return
+    const distance = event.clientX - drag.x
+    drag.x = event.clientX
+    drag.moved += Math.abs(distance)
+    const turn = (distance / Math.max(canvas.clientWidth, 1)) * Math.PI * 1.5
+    spin += turn
+    spinSpeed = turn
+    if (still) render()
+  }
+
+  function endDrag() {
+    if (!drag) return
+    // 조금이라도 끌었으면 손을 뗄 때 물건을 누른 것으로 보지 않는다.
+    dragged = drag.moved > DRAG_SLOP
+    drag = null
+    if (still) spinSpeed = 0
   }
 
   const targets: { object: THREE.Object3D; effect: Effect | 'lamp'; target?: RoomTarget; gift?: number }[] = [
@@ -919,6 +958,10 @@ export function createDiorama(
   const raycaster = new THREE.Raycaster()
 
   function tap(event: MouseEvent) {
+    if (dragged) {
+      dragged = false
+      return
+    }
     const bounds = canvas.getBoundingClientRect()
     const point = new THREE.Vector2(
       ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
@@ -946,6 +989,10 @@ export function createDiorama(
   }
 
   canvas.addEventListener('click', tap)
+  canvas.addEventListener('pointerdown', startDrag)
+  canvas.addEventListener('pointermove', moveDrag)
+  canvas.addEventListener('pointerup', endDrag)
+  canvas.addEventListener('pointercancel', endDrag)
   addEventListener('pointermove', followPointer)
   const observer = new ResizeObserver(resize)
   observer.observe(container)
