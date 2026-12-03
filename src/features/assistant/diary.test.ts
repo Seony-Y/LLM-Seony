@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { defaultSettings, type AssistantRecord } from '../records/types'
-import { diaryMaterial, tidyDiary } from './api/requestDiary'
+import { diaryMaterial, tidyDiary } from './diaryText'
 import { diaryEntry, pendingDiaries } from './diary'
 import type { DayState } from './speech'
 
@@ -82,6 +82,33 @@ test('어제 대화만 나눴어도 일기를 쓴다', () => {
   const at = new Date(2026, 10, 24, 20).toISOString()
   const entries = pendingDiaries(state(new Date(2026, 10, 25, 9)), [], [{ id: 'a', at, question: '안녕', reply: '네' }])
   expect(dates(entries)).toEqual(['2026-11-24'])
+})
+
+test('며칠 앱을 열지 않았으면 빠진 날을 모두 채운다', () => {
+  const morning = new Date(2026, 10, 25, 9)
+  const old = todo('빨래', new Date(2026, 10, 10))
+  expect(dates(pendingDiaries(state(morning, [old]), [diary('2026-11-21')]))).toEqual([
+    '2026-11-18',
+    '2026-11-19',
+    '2026-11-20',
+    '2026-11-22',
+    '2026-11-23',
+    '2026-11-24',
+  ])
+})
+
+test('앱을 열기만 한 날도 일기를 쓴다', () => {
+  const entries = pendingDiaries(state(new Date(2026, 10, 25, 9)), [], [], false, ['2026-11-23'])
+  expect(dates(entries)).toEqual(['2026-11-23'])
+})
+
+test('대화를 담아 다시 쓰는 것은 어제 일기뿐이다', () => {
+  const morning = new Date(2026, 10, 25, 9)
+  const old = todo('빨래', new Date(2026, 10, 10))
+  const written = ['2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24']
+  expect(dates(pendingDiaries(state(morning, [old]), written.map((date) => diary(date)), [], true))).toEqual([
+    '2026-11-24',
+  ])
 })
 
 test('일기는 한 문단으로 잇고 끊긴 마지막 문장은 버린다', () => {

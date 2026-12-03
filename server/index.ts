@@ -1,3 +1,6 @@
+import { tidyDiary } from '../src/features/assistant/diaryText'
+import { nightDiary, type StoredRow } from './diary'
+
 export interface Env {
   DB: D1Database
   BACKUPS: KVNamespace
@@ -46,6 +49,10 @@ const SIGNUPS_PER_IP = 10
 const CHATS_PER_DAY = 500
 const PLACES_PER_DAY = 500
 const TALK_DAYS = 7
+/** 매일 한국 시각 밤 10시 반. wrangler.jsonc의 crons와 같아야 한다. */
+const DIARY_CRON = '30 13 * * *'
+/** 이만큼 앱을 쓰지 않은 계정에는 일기를 쓰지 않는다. */
+const DIARY_DAYS = 7
 const BACKUP_DAYS = 30
 const BACKUP_PAGE = 1000
 const MAX_PLACE = 100
@@ -108,6 +115,7 @@ export default {
 
   async scheduled(controller, env) {
     const now = new Date(controller.scheduledTime)
+    if (controller.cron === DIARY_CRON) return writeDiaries(env, now)
     await expireTalk(env, now)
     await backup(env, now)
     await env.DB.prepare('DELETE FROM limits WHERE slot < ?1').bind(day(new Date(now.getTime() - 86_400_000))).run()
@@ -769,6 +777,38 @@ async function expireTalk(env: Env, now: Date) {
   const at = now.toISOString()
   const rows = results.map((row) => ({ ...row, data: { purged: true }, updated_at: at, deleted_at: at }))
   await env.DB.prepare(UPSERT).bind(JSON.stringify(rows)).run()
+}
+
+/**
+ * 앱을 열지 않은 날에도 일기가 남도록, 최근에 앱을 쓴 계정 중 오늘 일기가 없는 계정에 일기를 쓴다.
+ * AI가 답하지 못하면 정해진 글을 남기고, 앱을 열면 대화를 담아 다시 쓴다.
+ */
+async function writeDiaries(env: Env, now: Date) {
+  const since = new Date(now.getTime() - DIARY_DAYS * 86_400_000).toISOString()
+  const { results: users } = await env.DB.prepare('SELECT DISTINCT user_id FROM sessions WHERE used_at >= ?1')
+    .bind(since)
+    .all<{ user_id: string }>()
+  for (const { user_id } of users) {
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT id, kind, data, created_at, deleted_at FROM records WHERE user_id = ?1 AND deleted_at IS NULL AND kind <> 'visit'",
+      )
+        .bind(user_id)
+        .all<StoredRow & { data: string }>()
+      const night = nightDiary(results.map((row) => ({ ...row, data: JSON.parse(row.data) as unknown })), now)
+      if (!night) continue
+      const body = tidyDiary(await chat(night.messages, false, env).catch(() => ''))
+      const data = body
+        ? { date: night.date, body, written: { until: night.until, rule: night.rule } }
+        : { date: night.date, body: night.rule }
+      const at = new Date().toISOString()
+      const row = { user_id, id: night.id, kind: 'diary', data, created_at: at, updated_at: at, deleted_at: null }
+      await env.DB.prepare(UPSERT).bind(JSON.stringify([row])).run()
+    } catch (error) {
+      // 한 계정이 실패해도 다른 계정의 일기는 쓴다.
+      console.error(error)
+    }
+  }
 }
 
 /**
