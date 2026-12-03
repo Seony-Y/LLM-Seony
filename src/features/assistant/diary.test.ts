@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { defaultSettings, type AssistantRecord } from '../records/types'
-import { diaryMaterial, tidyDiary } from './api/requestDiary'
+import { diaryMaterial, tidyDiary } from './diaryText'
 import { diaryEntry, pendingDiaries } from './diary'
 import type { DayState } from './speech'
 

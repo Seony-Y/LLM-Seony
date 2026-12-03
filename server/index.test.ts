@@ -3,6 +3,9 @@ import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { getPlatformProxy } from 'wrangler'
 import worker, { forgetGoogleKeys, type Env } from './index'
 
+// Workers처럼 UTC로 읽는다.
+process.env.TZ = 'UTC'
+
 const KEY = 'k'.repeat(40)
 const PASSWORD = 'password1'
 const GOOGLE_CLIENT = 'web-client.apps.googleusercontent.com'
@@ -313,6 +316,37 @@ test('대화는 고친 이력을 남기지 않고 7일 뒤에 지운다', async 
   await run(18)
   expect((await pull())[0].data).toEqual({ purged: true })
   expect(await history()).toBe(0)
+})
+
+test('밤마다 앱을 열지 않은 계정의 오늘 일기를 쓰고, 이미 있으면 두며, AI가 실패하면 정해진 글을 남긴다', async () => {
+  const now = Date.now()
+  const date = new Date(now + 9 * 3600_000).toISOString().slice(0, 10)
+  const at = new Date(now).toISOString()
+  let replies = 0
+  const AI = {
+    run: async () => {
+      replies++
+      return { choices: [{ message: { content: '오늘은 조용했다. 내일은' } }] }
+    },
+  }
+  const night = (current: Env) =>
+    worker.scheduled({ scheduledTime: now, cron: '30 13 * * *' } as never, current)
+  const diary = async () =>
+    (await pull()).find(({ id }) => id === `diary-${date}`)?.data as unknown as Record<string, unknown> | undefined
+
+  await push({ ...row('t', '', at), kind: 'talk', data: { turns: [{ id: '1', at, question: '안녕', reply: '네' }] } })
+  await night({ ...env, AI })
+  expect(await diary()).toEqual({ date, body: '오늘은 조용했다.', written: { until: at, rule: expect.any(String) } })
+
+  const asked = replies
+  await night({ ...env, AI })
+  expect(replies).toBe(asked)
+
+  await env.DB.prepare('DELETE FROM records').run()
+  await night({ ...env, AI: { run: () => Promise.reject(new Error('한도 초과')) } })
+  const plain = await diary()
+  expect(plain?.written).toBeUndefined()
+  expect(plain?.body).toContain('조용한 하루.')
 })
 
 test('이동 시간은 카카오에서 장소를 찾고 차로 걸리는 분을 준다', async () => {
